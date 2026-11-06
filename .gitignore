@@ -1,0 +1,17 @@
+# Binaries
+/paku
+/bin/
+
+# Artifacts & coverage
+*.log
+*.sock
+*.test
+*.out
+*.prof
+
+# OS & IDE
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~

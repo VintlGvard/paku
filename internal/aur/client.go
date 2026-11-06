@@ -1,0 +1,61 @@
+package aur
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+type Package struct {
+	Name       string  `json:"Name"`
+	Version    string  `json:"Version"`
+	NumVotes   int     `json:"NumVotes"`
+	Popularity float64 `json:"Popularity"`
+}
+
+type response struct {
+	Results []Package `json:"results"`
+}
+
+type Client struct {
+	httpClient *http.Client
+	baseURL    string
+}
+
+func NewClient() *Client {
+	return &Client{
+		httpClient: &http.Client{Timeout: 4 * time.Second},
+		baseURL:    "https://aur.archlinux.org/rpc/v5",
+	}
+}
+
+func (c *Client) Search(ctx context.Context, query string) ([]Package, error) {
+	query = strings.TrimSpace(query)
+	if len(query) < 2 {
+		return nil, nil
+	}
+	reqURL := fmt.Sprintf("%s/search/%s", c.baseURL, url.PathEscape(query))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("aur rpc error: status %d", resp.StatusCode)
+	}
+
+	var data response
+	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+		return nil, err
+	}
+	return data.Results, nil
+}

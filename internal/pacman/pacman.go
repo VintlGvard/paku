@@ -1,0 +1,185 @@
+package pacman
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+var (
+	ansiRegex  = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
+	defaultEnv = append(os.Environ(), "LC_ALL=C")
+)
+
+func stripAnsi(str string) string {
+	if !strings.Contains(str, "\x1b") {
+		return str
+	}
+	return ansiRegex.ReplaceAllString(str, "")
+}
+
+type PackageItem struct {
+	Repo    string
+	Name    string
+	Version string
+	Status  string
+	Stats   string
+}
+
+func execCmd(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = defaultEnv
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func SearchRepo(ctx context.Context, query string) ([]PackageItem, error) {
+	out, err := execCmd(ctx, "pacman", "-Ss", "--color=never", query)
+	if err != nil && len(out) == 0 {
+		return nil, err
+	}
+	return ParsePacmanSearch(out), nil
+}
+
+func ParsePacmanSearch(raw string) []PackageItem {
+	var items []PackageItem
+	for line := range strings.SplitSeq(raw, "\n") {
+		if line == "" || line[0] == ' ' || line[0] == '\t' {
+			continue
+		}
+		parts := strings.Fields(line)
+		if len(parts) < 2 {
+			continue
+		}
+		repo, name, hasRepo := strings.Cut(parts[0], "/")
+		if !hasRepo {
+			repo, name = "repo", parts[0]
+		}
+		status := "-"
+		for _, p := range parts[2:] {
+			if strings.HasPrefix(p, "[installed") || strings.HasPrefix(p, "[установлен") {
+				status = "installed"
+				break
+			}
+		}
+		items = append(items, PackageItem{
+			Repo:    repo,
+			Name:    name,
+			Version: parts[1],
+			Status:  status,
+			Stats:   "-",
+		})
+	}
+	return items
+}
+
+func InstalledPackages(ctx context.Context) (map[string]string, error) {
+	out, err := execCmd(ctx, "pacman", "-Q")
+	if err != nil && len(out) == 0 {
+		return nil, err
+	}
+	pkgs := make(map[string]string)
+	for line := range strings.SplitSeq(out, "\n") {
+		name, ver, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if ok && name != "" {
+			pkgs[name] = strings.TrimSpace(ver)
+		}
+	}
+	return pkgs, nil
+}
+
+func ListUpdates(ctx context.Context) ([]PackageItem, error) {
+	out, _ := execCmd(ctx, "yay", "-Qu", "--color=never")
+	if strings.TrimSpace(out) == "" {
+		out, _ = execCmd(ctx, "pacman", "-Qu", "--color=never")
+	}
+	var items []PackageItem
+	for line := range strings.SplitSeq(out, "\n") {
+		line = strings.TrimSpace(stripAnsi(line))
+		if line == "" || strings.HasPrefix(line, "::") || strings.HasPrefix(line, "->") {
+			continue
+		}
+		parts := strings.Fields(line)
+		arrowIdx := slices.Index(parts, "->")
+		if arrowIdx >= 2 && arrowIdx+1 < len(parts) {
+			repo, rawName, hasRepo := strings.Cut(parts[0], "/")
+			if !hasRepo {
+				repo, rawName = "aur", parts[0]
+			}
+			stats := "-"
+			if len(parts) > arrowIdx+2 {
+				stats = strings.Join(parts[arrowIdx+2:], " ")
+			}
+			items = append(items, PackageItem{
+				Repo:    repo,
+				Name:    rawName,
+				Version: parts[arrowIdx-1] + " -> " + parts[arrowIdx+1],
+				Status:  "pending",
+				Stats:   stats,
+			})
+		}
+	}
+	return items, nil
+}
+
+func ListInstalled(ctx context.Context) ([]PackageItem, error) {
+	repoOut, _ := execCmd(ctx, "pacman", "-Qen")
+	aurOut, _ := execCmd(ctx, "pacman", "-Qem")
+
+	var items []PackageItem
+	parse := func(out, repo string) {
+		for line := range strings.SplitSeq(out, "\n") {
+			name, ver, ok := strings.Cut(strings.TrimSpace(line), " ")
+			if ok && name != "" {
+				items = append(items, PackageItem{
+					Repo:    repo,
+					Name:    name,
+					Version: strings.TrimSpace(ver),
+					Status:  "installed",
+					Stats:   "-",
+				})
+			}
+		}
+	}
+	parse(repoOut, "repo")
+	parse(aurOut, "aur")
+	return items, nil
+}
+
+func ListOrphans(ctx context.Context) ([]PackageItem, error) {
+	out, _ := execCmd(ctx, "pacman", "-Qtdq")
+	var items []PackageItem
+	for line := range strings.SplitSeq(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		items = append(items, PackageItem{
+			Repo:    "orphan",
+			Name:    line,
+			Version: "-",
+			Status:  "unneeded",
+			Stats:   "-",
+		})
+	}
+	return items, nil
+}
+
+func PackageInfo(ctx context.Context, name string) (string, error) {
+	out, err := execCmd(ctx, "yay", "-Si", name)
+	if err != nil || strings.TrimSpace(out) == "" {
+		out, err = execCmd(ctx, "pacman", "-Qi", name)
+	}
+	return out, err
+}
+
+func PKGBUILD(ctx context.Context, name string) (string, error) {
+	out, err := execCmd(ctx, "yay", "-Gp", name)
+	if err != nil || strings.TrimSpace(out) == "" {
+		return "No PKGBUILD found for " + name, nil
+	}
+	return out, nil
+}

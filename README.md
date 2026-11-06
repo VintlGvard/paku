@@ -1,0 +1,126 @@
+# PAKU
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Arch Linux](https://img.shields.io/badge/Arch%20Linux-pacman%20%7C%20AUR-1793d1.svg?logo=arch-linux&logoColor=white)](https://archlinux.org)
+[![Powered by: LugoTUI](https://img.shields.io/badge/UI%20Engine-LugoTUI%20v0.1.4-89b4fa.svg)](https://github.com/VintlGvard/LugoTUI)
+
+**Blazing-fast Terminal UI and smart CLI proxy for Arch Linux pacman & yay powered by LugoTUI.**
+
+Stop waiting seconds for package queries. **PAKU** combines native concurrent Go execution (parallel repo searches + direct AUR RPC v5 over HTTP) with a reactive, hot-reloadable declarative terminal interface built on **[LugoTUI](https://github.com/VintlGvard/LugoTUI)**. Transparently proxies standard `pacman` and `yay` CLI arguments while delivering instant interactive exploration, package inspection, and batch management.
+
+---
+
+## Why PAKU?
+
+* ⚡ **Progressive Concurrent Search:** Streams official Arch repository results in **~50ms** while fetching AUR via parallel RPC HTTP v5. 3–5x faster than plain `yay -Ss`.
+* 🧠 **Smart Debounced Inspection:** Rapid table scrolling and mouse wheel navigation automatically debounces package lookups with zero network or I/O spam.
+* 🪟 **Live Package Inspector:** Instant preview of package details, dependencies, licenses, and raw `PKGBUILD` with syntax line numbers.
+* 🔄 **Transparent CLI Proxy:** Drop-in alias for `yay` and `pacman` (`paku -Syu`, `paku -S ripgrep`, `paku -Rns ...`). Non-interactive commands pass straight through.
+* 🛡️ **Interactive Pseudo-Terminal (PTY):** Runs package installations and removals in an embedded pseudo-terminal with live streaming, password handling, and clean rollback.
+* 📦 **Zero CGO, Pure Go + Lua:** Statically compiled with the Go standard library and embedded Lua UI. Builds with `CGO_ENABLED=0`.
+* 🎯 **Dynamic Actions & Batch Operations:** Context-aware buttons (Install / Remove / Upgrade), multi-selection (`Space`), and instant modal confirmations.
+
+---
+
+## Quickstart
+
+### Installation
+
+Requires **Go 1.26+** and Arch Linux with `pacman` (and optionally `yay` for AUR builds):
+
+```sh
+# Clone and install to ~/.local/bin/paku
+git clone https://github.com/VintlGvard/paku.git
+cd paku
+make install
+```
+
+Ensure `~/.local/bin` is in your `$PATH`.
+
+### Basic Usage
+
+```sh
+paku                 # Launch interactive TUI
+paku ripgrep         # Launch TUI with preloaded search query
+
+# Transparent CLI proxying (passes directly to yay/pacman):
+paku -Syu            # Full system upgrade
+paku -S neovim       # Install a package
+paku -Rns alacritty  # Remove package with unneeded dependencies
+```
+
+---
+
+## Architecture: Go + LugoTUI Model
+
+PAKU strictly separates backend systems programming from user interface declaration:
+
+```
+paku/
+├── cmd/
+│   └── paku/
+│       └── main.go           # CLI dispatcher (transparent pass-through vs TUI mode)
+├── internal/
+│   ├── aur/                  # Direct Arch User Repository RPC v5 client (net/http, JSON)
+│   ├── pacman/               # Parsers and command executors (pacman -Ss, -Qu, -Qen, -Qtdq)
+│   ├── cache/                # Thread-safe in-memory TTL store (RWMutex with auto-pruning)
+│   ├── service/              # Concurrent orchestration, version diffing, and caching
+│   └── tuihost/              # LugoTUI runner, PTY execution, and debounced task handlers
+├── ui/
+│   ├── app.lua               # Declarative UI tree (Flexbox layout, tables, modals, themes)
+│   └── embed.go              # Embedded default Lua assets via //go:embed
+├── Makefile
+└── go.mod
+```
+
+1. **Go owns Concurrency, PTY & I/O:** Manages background goroutines, communicates with `pacman`/`yay` over PTYs, talks to AUR RPC v5, and exposes thread-safe state via `rt.StartTaskDebounced` and `rt.StartTaskNamed`.
+2. **Lua owns the View:** Declares widget trees (Flexbox panels, data tables, modals, action bars) using **LugoTUI**. Hot-reloads live from `ui/app.lua` during development.
+3. **Agent IPC Socket:** Supports headless verification and external JSON Lines socket integration via `--socket`.
+
+---
+
+## Keybindings
+
+### Navigation & Search
+
+| Key | Action |
+|---|---|
+| `/` or `Ctrl+F` | Focus search bar |
+| `Enter` | Perform search immediately or inspect selected package |
+| `Up` / `Down` / `j` / `k` | Navigate package list (triggers debounced card preview) |
+| `Mouse Wheel` | Scroll package list with instant live details preview |
+| `1` | Switch to **Search** tab |
+| `2` | Switch to **Updates** tab (`yay -Qu`) |
+| `3` | Switch to **Installed** tab (`pacman -Qen` / `-Qem`) |
+| `4` | Switch to **Orphans** tab (`pacman -Qtdq`) |
+
+### Package Actions
+
+| Key | Action |
+|---|---|
+| `Space` | Toggle mark (`[x]`) for batch operations |
+| `i` / `F2` | Install selected or marked packages (`yay -S`) |
+| `r` / `F3` | Remove selected or marked packages (`yay -Rns`) |
+| `u` / `F4` | Upgrade package or trigger system update (`yay -Syu`) |
+| `p` / `F6` | Toggle between Package Info and `PKGBUILD` viewer |
+| `F7` / `Ctrl+W` | Open upstream project URL in browser (`xdg-open`) |
+| `F8` | Clean package cache (`yay -Sc`) |
+| `F9` | Remove orphan dependencies (`yay -Yc`) |
+| `Ctrl+Q` | Quit PAKU |
+
+---
+
+## Development
+
+```sh
+make build      # Compile standalone binary (./paku)
+make test       # Run complete test suite with race detector
+make check-ui   # Headless UI layout and syntax validation
+make install    # Install binary into ~/.local/bin/paku
+```
+
+---
+
+## License
+
+Distributed under the **[MIT License](LICENSE)**.
