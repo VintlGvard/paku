@@ -1,6 +1,7 @@
 # Binaries
 /paku
 /bin/
+/dist/
 
 # Artifacts & coverage
 *.log
