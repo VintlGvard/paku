@@ -40,7 +40,6 @@ type Runner struct {
 	activeCancel  context.CancelFunc
 	activeRunning bool
 	testInputChan chan string
-	lastSudoPass  string
 }
 
 func resolveAppFile(customPath string) string {
@@ -138,10 +137,7 @@ func (r *Runner) isSudoActive(ctx context.Context) bool {
 	if r.cfg.TestMode {
 		return true
 	}
-	r.mu.Lock()
-	hasCachedPass := r.lastSudoPass != ""
-	r.mu.Unlock()
-	return hasCachedPass
+	return exec.CommandContext(ctx, "sudo", "-n", "true").Run() == nil
 }
 
 func (r *Runner) Run() error {
@@ -166,15 +162,6 @@ func (r *Runner) Run() error {
 			case <-ticker.C:
 				if exec.CommandContext(keepaliveCtx, "sudo", "-n", "true").Run() == nil {
 					_ = exec.CommandContext(keepaliveCtx, "sudo", "-n", "-v").Run()
-				} else {
-					r.mu.Lock()
-					pass := r.lastSudoPass
-					r.mu.Unlock()
-					if pass != "" {
-						authCmd := exec.CommandContext(keepaliveCtx, "sudo", "-S", "-v")
-						authCmd.Stdin = strings.NewReader(pass + "\n")
-						_ = authCmd.Run()
-					}
 				}
 			}
 		}
@@ -348,7 +335,9 @@ func (r *Runner) handleEvent(rt *tui.Runtime, event tui.HostEvent) error {
 
 	case "check_sudo":
 		go func() {
-			active := r.isSudoActive(context.Background())
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			active := r.isSudoActive(ctx)
 			_ = r.emitAction("on_sudo_status", map[string]any{
 				"active": active,
 			})
@@ -475,16 +464,6 @@ func (r *Runner) executeCommandAsync(args []string, sudoPass string) {
 		"cmd": strings.Join(cmdArgs, " "),
 	})
 
-	if sudoPass == "" {
-		r.mu.Lock()
-		sudoPass = r.lastSudoPass
-		r.mu.Unlock()
-	} else {
-		r.mu.Lock()
-		r.lastSudoPass = sudoPass
-		r.mu.Unlock()
-	}
-
 	var execBinary string
 	var finalArgs []string
 	if _, err := exec.LookPath("stdbuf"); err == nil {
@@ -522,10 +501,11 @@ func (r *Runner) executeCommandAsync(args []string, sudoPass string) {
 	cmd.Env = env
 
 	if pw != nil {
-		go func() {
-			_, _ = io.WriteString(pw, sudoPass+"\n")
+		go func(pass string) {
+			_, _ = io.WriteString(pw, pass+"\n")
 			_ = pw.Close()
-		}()
+		}(sudoPass)
+		sudoPass = ""
 		defer pr.Close()
 	}
 
