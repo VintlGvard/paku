@@ -367,7 +367,7 @@ return {
             spans = {
               { text = " 󰣇 PAKU ", fg = c_primary, bold = true },
               { text = "· THE ARCH & AUR TUI ", fg = c_cyan },
-              { text = "v0.3.0", fg = c_muted },
+              { text = "v1.0.1", fg = c_muted },
             },
           },
           ui.text { id = "marked_badge", text = "", hidden = true },
