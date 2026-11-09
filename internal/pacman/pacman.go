@@ -170,10 +170,14 @@ func ListOrphans(ctx context.Context) ([]PackageItem, error) {
 
 func PackageInfo(ctx context.Context, name string) (string, error) {
 	out, err := execCmd(ctx, "yay", "-Si", name)
-	if err != nil || strings.TrimSpace(out) == "" {
-		out, err = execCmd(ctx, "pacman", "-Qi", name)
+	if err == nil && strings.TrimSpace(out) != "" {
+		return out, nil
 	}
-	return out, err
+	out, err = execCmd(ctx, "pacman", "-Si", name)
+	if err == nil && strings.TrimSpace(out) != "" {
+		return out, nil
+	}
+	return execCmd(ctx, "pacman", "-Qi", name)
 }
 
 func PKGBUILD(ctx context.Context, name string) (string, error) {

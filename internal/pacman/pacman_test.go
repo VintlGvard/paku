@@ -3,6 +3,7 @@ package pacman
 import (
 	"context"
 	"os/exec"
+	"strings"
 	"testing"
 )
 
@@ -106,6 +107,13 @@ func TestLivePacmanOperations(t *testing.T) {
 				t.Fatalf("duplicate package in ListInstalled: %s", it.Name)
 			}
 			seen[it.Name] = true
+		}
+	})
+
+	t.Run("PackageInfo", func(t *testing.T) {
+		info, err := PackageInfo(ctx, "coreutils")
+		if err != nil || !strings.Contains(info, "coreutils") {
+			t.Fatalf("PackageInfo(coreutils) failed: %v, out: %s", err, info)
 		}
 	})
 }
