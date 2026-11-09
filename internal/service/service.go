@@ -31,6 +31,7 @@ type PackageDetails struct {
 type Manager struct {
 	aurClient *aur.Client
 	cache     *cache.Store
+	instMu    sync.Mutex
 }
 
 func NewManager() *Manager {
@@ -45,6 +46,13 @@ func (m *Manager) ClearCache() {
 }
 
 func (m *Manager) getInstalledMap(ctx context.Context) map[string]string {
+	if val, ok := m.cache.Get("installed:map"); ok {
+		if mp, ok := val.(map[string]string); ok {
+			return mp
+		}
+	}
+	m.instMu.Lock()
+	defer m.instMu.Unlock()
 	if val, ok := m.cache.Get("installed:map"); ok {
 		if mp, ok := val.(map[string]string); ok {
 			return mp

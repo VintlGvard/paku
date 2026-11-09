@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"os/exec"
+	"sync"
 	"testing"
 	"time"
 )
@@ -115,4 +116,19 @@ func TestLiveSearch(t *testing.T) {
 	if details.Name != "ripgrep" || details.Info == "" {
 		t.Fatalf("unexpected details: %+v", details)
 	}
+}
+
+func TestConcurrentGetInstalledMap(t *testing.T) {
+	mgr := NewManager()
+	ctx := context.Background()
+
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = mgr.getInstalledMap(ctx)
+		}()
+	}
+	wg.Wait()
 }
