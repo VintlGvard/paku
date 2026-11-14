@@ -8,12 +8,26 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 )
 
 var (
 	ansiRegex  = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
-	defaultEnv = append(os.Environ(), "LC_ALL=C")
+	defaultEnv = EnvWithLocaleC()
 )
+
+func EnvWithLocaleC() []string {
+	raw := os.Environ()
+	env := make([]string, 0, len(raw)+1)
+	for _, entry := range raw {
+		if strings.HasPrefix(entry, "LC_ALL=") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return append(env, "LC_ALL=C")
+}
 
 func stripAnsi(str string) string {
 	if !strings.Contains(str, "\x1b") {
@@ -33,6 +47,15 @@ type PackageItem struct {
 func execCmd(ctx context.Context, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = defaultEnv
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process != nil && cmd.Process.Pid > 0 {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -108,11 +131,6 @@ func InstalledPackages(ctx context.Context) (map[string]string, error) {
 func ListUpdates(ctx context.Context) ([]PackageItem, error) {
 	out, err := execCmd(ctx, "yay", "-Qu", "--color=never")
 	if err != nil && !isEmptyQueryExit(err, out) && strings.TrimSpace(out) == "" {
-		out, err = execCmd(ctx, "pacman", "-Qu", "--color=never")
-		if err != nil && !isEmptyQueryExit(err, out) && strings.TrimSpace(out) == "" {
-			return nil, err
-		}
-	} else if strings.TrimSpace(out) == "" && err == nil {
 		out, err = execCmd(ctx, "pacman", "-Qu", "--color=never")
 		if err != nil && !isEmptyQueryExit(err, out) && strings.TrimSpace(out) == "" {
 			return nil, err
@@ -210,20 +228,25 @@ func ParsePacmanOrphans(raw string) []PackageItem {
 }
 
 func PackageInfo(ctx context.Context, name string) (string, error) {
-	out, err := execCmd(ctx, "yay", "-Si", name)
+	out, err := execCmd(ctx, "yay", "-Si", "--", name)
 	if err == nil && strings.TrimSpace(out) != "" {
 		return out, nil
 	}
-	out, err = execCmd(ctx, "pacman", "-Si", name)
-	if err == nil && strings.TrimSpace(out) != "" {
-		return out, nil
+	if errors.Is(err, exec.ErrNotFound) {
+		out, err = execCmd(ctx, "pacman", "-Si", "--", name)
+		if err == nil && strings.TrimSpace(out) != "" {
+			return out, nil
+		}
 	}
-	return execCmd(ctx, "pacman", "-Qi", name)
+	return execCmd(ctx, "pacman", "-Qi", "--", name)
 }
 
 func PKGBUILD(ctx context.Context, name string) (string, error) {
-	out, err := execCmd(ctx, "yay", "-Gp", name)
+	out, err := execCmd(ctx, "yay", "-Gp", "--", name)
 	if err != nil || strings.TrimSpace(out) == "" {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		return "No PKGBUILD found for " + name, nil
 	}
 	return out, nil

@@ -256,12 +256,12 @@ func buildConfirmModal() *tui.Node {
 			tui.Row(
 				tui.Button(" Cancel (Esc) ", "close_confirm_modal").
 					SetID("btn_modal_cancel").
-					NavUp("sudo_password_input").
+					Nav("sudo_password_input", "", "", "btn_modal_confirm").
 					Color(cFg, cSurface2).
 					Height(1),
 				tui.Button(" Execute (Enter) ", "execute_confirmed_action").
 					SetID("btn_modal_confirm").
-					NavUp("sudo_password_input").
+					Nav("sudo_password_input", "", "btn_modal_cancel", "").
 					Color(cSurface, cGreen).
 					Bold(true).
 					Height(1),
@@ -379,10 +379,12 @@ func buildHelpModal() *tui.Node {
 				Grow(1).
 				ShowLineNumbers(false).
 				SoftWrap(true).
-				BG(cBg),
+				BG(cBg).
+				NavDown("btn_help_close"),
 			tui.Row(
 				tui.Button(" Close (Esc) ", "toggle_help").
 					SetID("btn_help_close").
+					NavUp("help_viewport").
 					Color(cSurface, cPrimary).
 					Bold(true).
 					Height(1),

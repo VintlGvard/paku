@@ -190,18 +190,18 @@ func (m *Manager) GetDetails(ctx context.Context, name string) (PackageDetails, 
 	}
 
 	info, err := pacman.PackageInfo(ctx, name)
+	if ctx.Err() != nil {
+		return PackageDetails{}, ctx.Err()
+	}
 	if err != nil && len(info) == 0 {
 		return PackageDetails{}, err
 	}
 
 	url := ""
 	for line := range strings.SplitSeq(info, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "URL") {
-			if _, u, ok := strings.Cut(line, ":"); ok {
-				url = strings.TrimSpace(u)
-				break
-			}
+		if key, u, ok := strings.Cut(strings.TrimSpace(line), ":"); ok && strings.TrimSpace(key) == "URL" {
+			url = strings.TrimSpace(u)
+			break
 		}
 	}
 
@@ -211,7 +211,9 @@ func (m *Manager) GetDetails(ctx context.Context, name string) (PackageDetails, 
 		URL:  url,
 	}
 
-	m.cache.Set(cacheKey, details)
+	if err == nil {
+		m.cache.Set(cacheKey, details)
+	}
 	return details, nil
 }
 
@@ -224,6 +226,9 @@ func (m *Manager) GetPKGBUILD(ctx context.Context, name string) (string, error) 
 	}
 
 	content, err := pacman.PKGBUILD(ctx, name)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	if err != nil {
 		return "", err
 	}

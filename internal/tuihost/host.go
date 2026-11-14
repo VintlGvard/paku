@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/VintlGvard/LugoTUI/tui"
 	"github.com/VintlGvard/paku/internal/service"
@@ -63,22 +64,22 @@ func NewRunner(cfg Config) *Runner {
 }
 
 func (r *Runner) Run() error {
-	keepaliveCtx, keepaliveCancel := context.WithCancel(context.Background())
-	defer keepaliveCancel()
-	go func() {
-		ticker := time.NewTicker(45 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-keepaliveCtx.Done():
-				return
-			case <-ticker.C:
-				if exec.CommandContext(keepaliveCtx, "sudo", "-n", "true").Run() == nil {
+	if !r.cfg.CheckOnly && !r.cfg.TestMode {
+		keepaliveCtx, keepaliveCancel := context.WithCancel(context.Background())
+		defer keepaliveCancel()
+		go func() {
+			ticker := time.NewTicker(45 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-keepaliveCtx.Done():
+					return
+				case <-ticker.C:
 					_ = exec.CommandContext(keepaliveCtx, "sudo", "-n", "-v").Run()
 				}
 			}
-		}
-	}()
+		}()
+	}
 
 	opts := []tui.Option{
 		tui.WithView(buildRootView()),
@@ -207,7 +208,7 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 			return nil
 		},
 		"open_confirm_upgrade_pkg": func(rt *tui.Runtime, _ any) error {
-			r.openConfirmTargets(rt, "Upgrade", []string{"yay", "-S"})
+			r.openConfirmTargets(rt, "Upgrade", []string{"yay", "-S", "--"})
 			return nil
 		},
 		"open_confirm_remove": func(rt *tui.Runtime, _ any) error {
@@ -232,6 +233,7 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 		},
 		"close_confirm_modal": func(rt *tui.Runtime, _ any) error {
 			_ = rt.Patch("confirm_modal", map[string]any{"hidden": true})
+			rt.Emit("focus", "pkg_table")
 			return nil
 		},
 		"execute_confirmed_action": func(rt *tui.Runtime, payload any) error {
@@ -338,6 +340,10 @@ func isNodeHidden(rt *tui.Runtime, id string) bool {
 	}
 	h, _ := n.Props["hidden"].(bool)
 	return h
+}
+
+func isAllModalsHidden(rt *tui.Runtime) bool {
+	return isNodeHidden(rt, "confirm_modal") && isNodeHidden(rt, "output_modal") && isNodeHidden(rt, "help_modal")
 }
 
 func setBusy(rt *tui.Runtime, busy bool) {
@@ -530,6 +536,9 @@ func (r *Runner) onSearchChange(rt *tui.Runtime, payload any) {
 		r.selectedStatus = "-"
 		updateActionButtons(rt, "-")
 		_ = rt.Patch("table_panel", map[string]any{"title": " Packages (Search) "})
+	} else {
+		rt.CancelTaskNamed("search")
+		setBusy(rt, false)
 	}
 }
 
@@ -733,7 +742,10 @@ func (r *Runner) openWebsite(rt *tui.Runtime) {
 		setStatus(rt, "No valid HTTP/HTTPS URL found for selected package", "WARN", cYellow)
 		return
 	}
-	_ = exec.Command("xdg-open", r.pkgURL).Start()
+	if err := exec.Command("xdg-open", r.pkgURL).Start(); err != nil {
+		setStatus(rt, "Failed to open browser: "+err.Error(), "WARN", cYellow)
+		return
+	}
 	setStatus(rt, "Opened: "+r.pkgURL, "BROWSER", cCyan)
 }
 
@@ -752,11 +764,11 @@ func (r *Runner) getTargets() []string {
 func (r *Runner) openConfirmInstall(rt *tui.Runtime) {
 	switch r.selectedStatus {
 	case "update", "pending":
-		r.openConfirmTargets(rt, "Upgrade", []string{"yay", "-S"})
+		r.openConfirmTargets(rt, "Upgrade", []string{"yay", "-S", "--"})
 	case "installed", "unneeded", "orphan":
 		setStatus(rt, "Package is already installed", "INFO", cCyan)
 	default:
-		r.openConfirmTargets(rt, "Install", []string{"yay", "-S"})
+		r.openConfirmTargets(rt, "Install", []string{"yay", "-S", "--"})
 	}
 }
 
@@ -767,7 +779,7 @@ func (r *Runner) openConfirmRemove(rt *tui.Runtime) {
 			return
 		}
 	}
-	r.openConfirmTargets(rt, "Remove", []string{"yay", "-Rns"})
+	r.openConfirmTargets(rt, "Remove", []string{"yay", "-Rns", "--"})
 }
 
 func (r *Runner) openConfirmTargets(rt *tui.Runtime, actionLabel string, baseCmd []string) {
@@ -788,6 +800,10 @@ func (r *Runner) openConfirmTargets(rt *tui.Runtime, actionLabel string, baseCmd
 }
 
 func (r *Runner) openConfirmDirect(rt *tui.Runtime, actionText, targetsText string, cmd []string) {
+	if r.execRunning.Load() {
+		setStatus(rt, "Operation already in progress", "BUSY", cYellow)
+		return
+	}
 	r.pendingCmd = cmd
 	r.showPassword = false
 	_ = rt.Patch("confirm_action_text", map[string]any{"text": "Action: " + actionText})
@@ -847,17 +863,20 @@ func (r *Runner) onSudoStatus(rt *tui.Runtime, payload any) {
 }
 
 func (r *Runner) executeConfirmedAction(rt *tui.Runtime, payload any) {
-	if len(r.pendingCmd) == 0 {
+	if len(r.pendingCmd) == 0 || !r.execRunning.CompareAndSwap(false, true) {
 		return
 	}
 	cmd := append([]string(nil), r.pendingCmd...)
-	sudoPass := payloadString(payload, "value", rt.String("sudo_password"))
+	r.pendingCmd = nil
+	sudoPass := payloadString(payload, "value", "")
+	if sudoPass == "" {
+		sudoPass = rt.String("sudo_password")
+	}
 
 	_ = rt.Patch("sudo_password_input", map[string]any{"text": ""})
 	_ = rt.Set("sudo_password", "")
 	_ = rt.Patch("confirm_modal", map[string]any{"hidden": true})
 	_ = rt.Patch("output_modal", map[string]any{"hidden": false})
-	r.execRunning.Store(true)
 	_ = rt.Patch("exec_spinner", map[string]any{"hidden": false})
 	_ = rt.Patch("btn_output_cancel", map[string]any{"hidden": false})
 	_ = rt.Patch("exec_status_text", map[string]any{"text": "Starting: " + strings.Join(cmd, " "), "fg": cCyan})
@@ -881,6 +900,7 @@ func (r *Runner) closeOutputModal(rt *tui.Runtime) {
 	r.stopAutoCloseCountdown()
 	r.execRunning.Store(false)
 	_ = rt.Patch("output_modal", map[string]any{"hidden": true})
+	rt.Emit("focus", "pkg_table")
 }
 
 func (r *Runner) submitExecInput(rt *tui.Runtime, payload any) {
@@ -906,15 +926,26 @@ func (r *Runner) onExecStart(rt *tui.Runtime, payload any) {
 	_ = rt.SetFocus("exec_input")
 }
 
+func trimLogTail(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	tail := s[len(s)-maxBytes:]
+	for len(tail) > 0 && !utf8.RuneStart(tail[0]) {
+		tail = tail[1:]
+	}
+	if nl := strings.IndexByte(tail, '\n'); nl >= 0 && nl+1 < len(tail) {
+		return tail[nl+1:]
+	}
+	return tail
+}
+
 func (r *Runner) onExecChunk(rt *tui.Runtime, payload any) {
 	raw := payloadString(payload, "chunk", "")
 	if raw == "" {
 		return
 	}
-	r.execLog += cleanTerminalChunk(raw)
-	if len(r.execLog) > 65536 {
-		r.execLog = r.execLog[len(r.execLog)-65536:]
-	}
+	r.execLog = trimLogTail(r.execLog+cleanTerminalChunk(raw), 65536)
 	_ = rt.Patch("exec_output_viewport", map[string]any{"text": r.execLog})
 
 	upd := r.tracker.processChunk(raw)
@@ -975,6 +1006,7 @@ func (r *Runner) onExecDone(rt *tui.Runtime, payload any) {
 
 func (r *Runner) onExecCountdown(rt *tui.Runtime, payload any) {
 	if isNodeHidden(rt, "output_modal") || r.execRunning.Load() {
+		r.stopAutoCloseCountdown()
 		return
 	}
 	seconds := int(payloadFloat(payload, "seconds", 0))
@@ -992,6 +1024,7 @@ func (r *Runner) toggleHelp(rt *tui.Runtime) {
 		rt.Emit("focus", "btn_help_close")
 	} else {
 		_ = rt.Patch("help_modal", map[string]any{"hidden": true})
+		rt.Emit("focus", "pkg_table")
 	}
 }
 
@@ -1015,7 +1048,7 @@ func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
 	}
 	if q := payloadString(payload, "query", ""); q != "" {
 		curQ := strings.TrimSpace(rt.String("search_query"))
-		if curQ != "" && !strings.EqualFold(q, curQ) {
+		if !strings.EqualFold(q, curQ) {
 			return
 		}
 	}
@@ -1060,7 +1093,9 @@ func (r *Runner) onUpdatesDone(rt *tui.Runtime, payload any) {
 	if len(rows) > 0 {
 		r.selectFirstPkg(rt, rows)
 		setStatus(rt, fmt.Sprintf("%d updates pending (Press 'u' to upgrade all)", len(rows)), "UPDATES", cYellow)
-		_ = rt.SetFocus("pkg_table")
+		if isAllModalsHidden(rt) {
+			_ = rt.SetFocus("pkg_table")
+		}
 		return
 	}
 	r.selectedPkg = ""

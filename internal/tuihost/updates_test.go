@@ -1,11 +1,15 @@
 package tuihost
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/VintlGvard/LugoTUI/tui"
+	"github.com/VintlGvard/paku/internal/pacman"
+	"github.com/VintlGvard/paku/internal/service"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -218,5 +222,95 @@ func TestCLIArgsAndWebURLValidation(t *testing.T) {
 	}
 	if isValidWebURL("javascript:alert(1)") || isValidWebURL("file:///etc/passwd") || isValidWebURL("") {
 		t.Fatal("expected unsafe/empty URLs to be rejected")
+	}
+}
+
+func TestNormalizeExecArgsAndLocaleEnv(t *testing.T) {
+	got := normalizeExecArgs([]string{"yay", "-S", "--", "ripgrep", "-weird"})
+	dash := slices.Index(got, "--")
+	if dash < 0 {
+		t.Fatalf("expected -- separator preserved, got %v", got)
+	}
+	if !slices.Contains(got[:dash], "--noconfirm") || !slices.Contains(got[:dash], "--sudoloop") {
+		t.Fatalf("expected flags placed before --, got %v", got)
+	}
+	if got[dash+1] != "ripgrep" || got[dash+2] != "-weird" {
+		t.Fatalf("expected targets preserved after --, got %v", got)
+	}
+
+	gotEq := normalizeExecArgs([]string{"yay", "-Syu", "--answerclean=All", "--answerdiff=None"})
+	if slices.Contains(gotEq, "--answerclean") && slices.Contains(gotEq, "All") {
+		t.Fatalf("did not expect duplicate answerclean flag: %v", gotEq)
+	}
+
+	t.Setenv("LC_ALL", "ru_RU.UTF-8")
+	env := pacman.EnvWithLocaleC()
+	lcCount := 0
+	for _, e := range env {
+		if strings.HasPrefix(e, "LC_ALL=") {
+			lcCount++
+			if e != "LC_ALL=C" {
+				t.Fatalf("expected LC_ALL=C, got %q", e)
+			}
+		}
+	}
+	if lcCount != 1 {
+		t.Fatalf("expected single LC_ALL entry, got %d", lcCount)
+	}
+}
+
+func TestUTF8TailAndMultiLineProgress(t *testing.T) {
+	sample := []byte("hello ✔")
+	split := sample[:len(sample)-1]
+	if tail := incompleteUTF8Tail(split); tail != 2 {
+		t.Fatalf("expected incomplete tail of 2 bytes for split checkmark, got %d", tail)
+	}
+	if tail := incompleteUTF8Tail(sample); tail != 0 {
+		t.Fatalf("expected 0 incomplete tail for valid UTF-8, got %d", tail)
+	}
+
+	longUTF8 := strings.Repeat("Пакет ✔ установлен\n", 10)
+	trimmed := trimLogTail(longUTF8, 45)
+	if !utf8.ValidString(trimmed) || !strings.HasPrefix(trimmed, "Пакет") {
+		t.Fatalf("expected valid UTF-8 trimmed at line boundary, got %q", trimmed)
+	}
+
+	var tr execProgressTracker
+	tr.reset()
+	up := tr.processChunk("Total Download Size: 20.00 MiB\ndownloading packages... 10.0 MiB / 20.0 MiB (50%)\n:: Processing package changes...\n")
+	if !up.progressChanged || up.percent != 0.5 {
+		t.Fatalf("expected 50%% progress before Processing package changes line, got %+v", up)
+	}
+	if tr.downloadActive {
+		t.Fatal("expected downloadActive=false after Processing package changes")
+	}
+}
+
+func TestStaleSearchAndConcurrentGuard(t *testing.T) {
+	r := NewRunner(Config{TestMode: true})
+	rt := newTestRuntime(t, r)
+	defer rt.Close()
+
+	_ = rt.Patch("pkg_table", map[string]any{"rows": []any{}})
+	_ = rt.Set("search_query", "")
+	err := rt.Action("search_done", map[string]any{
+		"query":   "neovim",
+		"partial": true,
+		"rows":    rowsToAny([]service.PackageRow{{Repo: "extra", Name: "neovim", Ver: "1.0", Status: "-"}}),
+	})
+	if err != nil {
+		t.Fatalf("search_done failed: %v", err)
+	}
+	tableNode := rt.Node("pkg_table")
+	if rows, _ := tableNode.Props["rows"].([]any); len(rows) != 0 {
+		t.Fatalf("expected stale partial search result ignored when search_query is empty, got %d rows", len(rows))
+	}
+
+	r.execRunning.Store(true)
+	if err := rt.Action("open_confirm_upgrade", nil); err != nil {
+		t.Fatalf("open_confirm_upgrade failed: %v", err)
+	}
+	if confirmNode := rt.Node("confirm_modal"); confirmNode == nil || confirmNode.Props["hidden"] != true {
+		t.Fatal("expected confirm_modal not to open while execution is already running")
 	}
 }

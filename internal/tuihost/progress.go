@@ -95,68 +95,68 @@ func (t *execProgressTracker) processChunk(raw string) progressUpdate {
 	}
 
 	chunk := stripTerminalSequences(raw)
+	newP := t.progress
 
-	if m := totalDownloadSizeRegex.FindStringSubmatch(chunk); len(m) == 3 {
-		if mb, ok := parseSizeMB(m[1], m[2]); ok && mb > 0 {
-			t.totalDownloadMB = mb
+	for line := range strings.FieldsFuncSeq(chunk, func(r rune) bool { return r == '\r' || r == '\n' }) {
+		if m := totalDownloadSizeRegex.FindStringSubmatch(line); len(m) == 3 {
+			if mb, ok := parseSizeMB(m[1], m[2]); ok && mb > 0 {
+				t.totalDownloadMB = mb
+				t.downloadActive = true
+			}
+			continue
+		}
+
+		switch {
+		case strings.Contains(line, "-> Downloading") || strings.Contains(line, ":: Retrieving packages"):
+			t.downloadActive = true
+			t.progress = 0
+			newP = 0
+			out.percent = 0
+			out.progressChanged = true
+			out.hasStatus = true
+			out.statusFG = cCyan
+			if m := dlFileRegex.FindStringSubmatch(line); len(m) == 2 {
+				out.statusText = "Downloading " + m[1] + "..."
+			} else {
+				out.statusText = "Downloading sources..."
+			}
+		case strings.Contains(line, "==> Retrieving sources") ||
+			strings.Contains(line, "Receiving objects") ||
+			strings.Contains(line, "% Total") ||
+			strings.Contains(line, "% Received") ||
+			strings.Contains(line, "Resuming transfer") ||
+			strings.Contains(strings.ToLower(line), "downloading"):
 			t.downloadActive = true
 		}
-		return out
-	}
 
-	lower := strings.ToLower(chunk)
-	switch {
-	case strings.Contains(chunk, "-> Downloading") || strings.Contains(chunk, ":: Retrieving packages"):
-		t.downloadActive = true
-		t.progress = 0
-		out.percent = 0
-		out.progressChanged = true
-		out.hasStatus = true
-		out.statusFG = cCyan
-		if m := dlFileRegex.FindStringSubmatch(chunk); len(m) == 2 {
-			out.statusText = "Downloading " + m[1] + "..."
-		} else {
-			out.statusText = "Downloading sources..."
+		switch {
+		case strings.Contains(line, "==> Starting build"):
+			t.downloadActive = false
+			out.hasStatus = true
+			out.statusText = "Building package..."
+			out.statusFG = cYellow
+		case strings.Contains(line, "==> Entering fakeroot") || strings.Contains(line, "==> Starting package"):
+			t.downloadActive = false
+			out.hasStatus = true
+			out.statusText = "Packaging..."
+			out.statusFG = cYellow
+		case strings.Contains(line, ":: Processing package changes") || strings.Contains(line, "==> Installing"):
+			t.downloadActive = false
+			out.hasStatus = true
+			out.statusText = "Installing package..."
+			out.statusFG = cCyan
+		case strings.Contains(line, ":: Running post-transaction hooks"):
+			t.downloadActive = false
+			out.hasStatus = true
+			out.statusText = "Running post-transaction hooks..."
+			out.statusFG = cCyan
+		case strings.Contains(line, "==> Validating source files") ||
+			strings.Contains(line, "==> Extracting sources") ||
+			strings.Contains(line, "==> Checking runtime dependencies") ||
+			stepProgressRegex.MatchString(line):
+			t.downloadActive = false
 		}
-	case strings.Contains(chunk, "==> Retrieving sources") ||
-		strings.Contains(chunk, "Receiving objects") ||
-		strings.Contains(chunk, "% Total") ||
-		strings.Contains(chunk, "% Received") ||
-		strings.Contains(chunk, "Resuming transfer") ||
-		strings.Contains(lower, "downloading"):
-		t.downloadActive = true
-	}
 
-	switch {
-	case strings.Contains(chunk, "==> Starting build"):
-		t.downloadActive = false
-		out.hasStatus = true
-		out.statusText = "Building package..."
-		out.statusFG = cYellow
-	case strings.Contains(chunk, "==> Entering fakeroot") || strings.Contains(chunk, "==> Starting package"):
-		t.downloadActive = false
-		out.hasStatus = true
-		out.statusText = "Packaging..."
-		out.statusFG = cYellow
-	case strings.Contains(chunk, ":: Processing package changes") || strings.Contains(chunk, "==> Installing"):
-		t.downloadActive = false
-		out.hasStatus = true
-		out.statusText = "Installing package..."
-		out.statusFG = cCyan
-	case strings.Contains(chunk, ":: Running post-transaction hooks"):
-		t.downloadActive = false
-		out.hasStatus = true
-		out.statusText = "Running post-transaction hooks..."
-		out.statusFG = cCyan
-	case strings.Contains(chunk, "==> Validating source files") ||
-		strings.Contains(chunk, "==> Extracting sources") ||
-		strings.Contains(chunk, "==> Checking runtime dependencies") ||
-		stepProgressRegex.MatchString(chunk):
-		t.downloadActive = false
-	}
-
-	newP := t.progress
-	for line := range strings.FieldsFuncSeq(chunk, func(r rune) bool { return r == '\r' || r == '\n' }) {
 		if m := curlLeadingPctRegex.FindStringSubmatch(line); len(m) == 3 && m[2] != "0" && m[2] != "" {
 			t.downloadActive = true
 			pct, err := strconv.Atoi(m[1])
