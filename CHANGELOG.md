@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-14
+
+### Changed
+- Migrated the entire TUI from embedded Lua (`ui/app.lua`) to 100% pure Go using LugoTUI `v0.2.2` View Builder DSL (`internal/tuihost/view.go`, `theme.go`, `progress.go`, `exec.go`, `host.go`).
+- Replaced per-chunk Unix socket dialing with direct `Program.Send` action streaming and pure-Go progress tracking.
+- Updated `README.md` for pure-Go architecture and bumped `appVersion` to `v1.1.0`.
+
+### Fixed
+- Guarded against parallel command executions (`executeConfirmedAction` / `openConfirmDirect`), fixed non-PTY fallback command construction, and closed parent `sudo` pipe descriptors immediately after process start.
+- Added process-group cancellation (`Setpgid` / `Cancel`) for `pacman`/`yay` subtasks and removed redundant `pacman -Qu` invocations after clean `yay -Qu` runs.
+- Preserved UTF-8 rune boundaries across PTY `streamPipe` reads and 64 KiB log tail trimming (`trimLogTail`).
+- Fixed `LC_ALL=C` environment replacement (`EnvWithLocaleC`), `--` separator ordering in `normalizeExecArgs`, and `--` argument guards in `pacman`/`yay` invocations.
+- Processed PTY progress tracker chunks line-by-line so download percentages, `MiB/s` lines, and phase transitions are handled accurately within multi-line chunks.
+- Ignored stale `search_done` payloads after query edits or clears, kept modal focus during background `updates` reloads, and prevented caching canceled/partial search or inspector lookups.
+- Validated upstream URLs strictly to `http`/`https`, surfaced `xdg-open` errors, and capped AUR RPC response decoding at 4 MiB.
+
+### Removed
+- Removed legacy Lua UI assets (`ui/app.lua`, `ui/embed.go`).
+
 ## [1.0.1] - 2026-11-09
 
 ### Fixed
