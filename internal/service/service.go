@@ -92,7 +92,9 @@ func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func(
 	var (
 		wg           sync.WaitGroup
 		repoPkgs     []pacman.PackageItem
+		repoErr      error
 		aurPkgs      []aur.Package
+		aurErr       error
 		installedMap map[string]string
 	)
 
@@ -104,7 +106,7 @@ func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func(
 
 	go func() {
 		defer wg.Done()
-		repoPkgs, _ = pacman.SearchRepo(ctx, query)
+		repoPkgs, repoErr = pacman.SearchRepo(ctx, query)
 		if ctx.Err() != nil {
 			return
 		}
@@ -126,10 +128,17 @@ func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func(
 
 	go func() {
 		defer wg.Done()
-		aurPkgs, _ = m.aurClient.Search(ctx, query)
+		aurPkgs, aurErr = m.aurClient.Search(ctx, query)
 	}()
 
 	wg.Wait()
+
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if repoErr != nil && aurErr != nil {
+		return nil, fmt.Errorf("repo: %w; aur: %v", repoErr, aurErr)
+	}
 
 	slices.SortFunc(aurPkgs, func(a, b aur.Package) int {
 		return cmp.Compare(b.NumVotes, a.NumVotes)
@@ -166,7 +175,9 @@ func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func(
 		})
 	}
 
-	m.cache.Set(cacheKey, rows)
+	if repoErr == nil && aurErr == nil {
+		m.cache.Set(cacheKey, rows)
+	}
 	return rows, nil
 }
 

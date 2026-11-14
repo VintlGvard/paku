@@ -2,6 +2,7 @@ package pacman
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"regexp"
@@ -36,10 +37,23 @@ func execCmd(ctx context.Context, name string, args ...string) (string, error) {
 	return string(out), err
 }
 
+func isEmptyQueryExit(err error, out string) bool {
+	if strings.TrimSpace(out) != "" {
+		return false
+	}
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1
+}
+
 func SearchRepo(ctx context.Context, query string) ([]PackageItem, error) {
-	out, err := execCmd(ctx, "pacman", "-Ss", "--color=never", query)
-	if err != nil && len(out) == 0 {
-		return nil, err
+	out, err := execCmd(ctx, "pacman", "-Ss", "--color=never", "--", query)
+	if err != nil {
+		if isEmptyQueryExit(err, out) {
+			return nil, nil
+		}
+		if len(out) == 0 {
+			return nil, err
+		}
 	}
 	return ParsePacmanSearch(out), nil
 }
@@ -92,12 +106,24 @@ func InstalledPackages(ctx context.Context) (map[string]string, error) {
 }
 
 func ListUpdates(ctx context.Context) ([]PackageItem, error) {
-	out, _ := execCmd(ctx, "yay", "-Qu", "--color=never")
-	if strings.TrimSpace(out) == "" {
-		out, _ = execCmd(ctx, "pacman", "-Qu", "--color=never")
+	out, err := execCmd(ctx, "yay", "-Qu", "--color=never")
+	if err != nil && !isEmptyQueryExit(err, out) && strings.TrimSpace(out) == "" {
+		out, err = execCmd(ctx, "pacman", "-Qu", "--color=never")
+		if err != nil && !isEmptyQueryExit(err, out) && strings.TrimSpace(out) == "" {
+			return nil, err
+		}
+	} else if strings.TrimSpace(out) == "" && err == nil {
+		out, err = execCmd(ctx, "pacman", "-Qu", "--color=never")
+		if err != nil && !isEmptyQueryExit(err, out) && strings.TrimSpace(out) == "" {
+			return nil, err
+		}
 	}
+	return ParsePacmanUpdates(out), nil
+}
+
+func ParsePacmanUpdates(raw string) []PackageItem {
 	var items []PackageItem
-	for line := range strings.SplitSeq(out, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		line = strings.TrimSpace(stripAnsi(line))
 		if line == "" || strings.HasPrefix(line, "::") || strings.HasPrefix(line, "->") {
 			continue
@@ -122,37 +148,52 @@ func ListUpdates(ctx context.Context) ([]PackageItem, error) {
 			})
 		}
 	}
-	return items, nil
+	return items
 }
 
 func ListInstalled(ctx context.Context) ([]PackageItem, error) {
-	repoOut, _ := execCmd(ctx, "pacman", "-Qen")
-	aurOut, _ := execCmd(ctx, "pacman", "-Qem")
-
-	var items []PackageItem
-	parse := func(out, repo string) {
-		for line := range strings.SplitSeq(out, "\n") {
-			name, ver, ok := strings.Cut(strings.TrimSpace(line), " ")
-			if ok && name != "" {
-				items = append(items, PackageItem{
-					Repo:    repo,
-					Name:    name,
-					Version: strings.TrimSpace(ver),
-					Status:  "installed",
-					Stats:   "-",
-				})
-			}
-		}
+	repoOut, repoErr := execCmd(ctx, "pacman", "-Qen")
+	if repoErr != nil && !isEmptyQueryExit(repoErr, repoOut) && strings.TrimSpace(repoOut) == "" {
+		return nil, repoErr
 	}
-	parse(repoOut, "repo")
-	parse(aurOut, "aur")
+	aurOut, aurErr := execCmd(ctx, "pacman", "-Qem")
+	if aurErr != nil && !isEmptyQueryExit(aurErr, aurOut) && strings.TrimSpace(aurOut) == "" {
+		return nil, aurErr
+	}
+
+	items := ParsePacmanInstalled(repoOut, "repo")
+	items = append(items, ParsePacmanInstalled(aurOut, "aur")...)
 	return items, nil
 }
 
-func ListOrphans(ctx context.Context) ([]PackageItem, error) {
-	out, _ := execCmd(ctx, "pacman", "-Qtdq")
+func ParsePacmanInstalled(raw, repo string) []PackageItem {
 	var items []PackageItem
-	for line := range strings.SplitSeq(out, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
+		name, ver, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if ok && name != "" {
+			items = append(items, PackageItem{
+				Repo:    repo,
+				Name:    name,
+				Version: strings.TrimSpace(ver),
+				Status:  "installed",
+				Stats:   "-",
+			})
+		}
+	}
+	return items
+}
+
+func ListOrphans(ctx context.Context) ([]PackageItem, error) {
+	out, err := execCmd(ctx, "pacman", "-Qtdq")
+	if err != nil && !isEmptyQueryExit(err, out) && strings.TrimSpace(out) == "" {
+		return nil, err
+	}
+	return ParsePacmanOrphans(out), nil
+}
+
+func ParsePacmanOrphans(raw string) []PackageItem {
+	var items []PackageItem
+	for line := range strings.SplitSeq(raw, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -165,7 +206,7 @@ func ListOrphans(ctx context.Context) ([]PackageItem, error) {
 			Stats:   "-",
 		})
 	}
-	return items, nil
+	return items
 }
 
 func PackageInfo(ctx context.Context, name string) (string, error) {

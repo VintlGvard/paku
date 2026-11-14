@@ -2,11 +2,11 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Arch Linux](https://img.shields.io/badge/Arch%20Linux-pacman%20%7C%20AUR-1793d1.svg?logo=arch-linux&logoColor=white)](https://archlinux.org)
-[![Powered by: LugoTUI](https://img.shields.io/badge/UI%20Engine-LugoTUI%20v0.1.4-89b4fa.svg)](https://github.com/VintlGvard/LugoTUI)
+[![Powered by: LugoTUI](https://img.shields.io/badge/UI%20Engine-LugoTUI%20v0.2.2-89b4fa.svg)](https://github.com/VintlGvard/LugoTUI)
 
 **Blazing-fast Terminal UI and smart CLI proxy for Arch Linux pacman & yay powered by LugoTUI.**
 
-Stop waiting seconds for package queries. **PAKU** combines native concurrent Go execution (parallel repo searches + direct AUR RPC v5 over HTTP) with a reactive, hot-reloadable declarative terminal interface built on **[LugoTUI](https://github.com/VintlGvard/LugoTUI)**. Transparently proxies standard `pacman` and `yay` CLI arguments while delivering instant interactive exploration, package inspection, and batch management.
+Stop waiting seconds for package queries. **PAKU** combines native concurrent Go execution (parallel repo searches + direct AUR RPC v5 over HTTP) with a reactive pure-Go declarative terminal interface built on **[LugoTUI](https://github.com/VintlGvard/LugoTUI)**. Transparently proxies standard `pacman` and `yay` CLI arguments while delivering instant interactive exploration, package inspection, and batch management.
 
 ---
 
@@ -17,7 +17,7 @@ Stop waiting seconds for package queries. **PAKU** combines native concurrent Go
 * 🪟 **Live Package Inspector:** Instant preview of package details, dependencies, licenses, and raw `PKGBUILD` with syntax line numbers.
 * 🔄 **Transparent CLI Proxy:** Drop-in alias for `yay` and `pacman` (`paku -Syu`, `paku -S ripgrep`, `paku -Rns ...`). Non-interactive commands pass straight through.
 * 🛡️ **Interactive Pseudo-Terminal (PTY):** Runs package installations and removals in an embedded pseudo-terminal with live streaming, password handling, and clean rollback.
-* 📦 **Zero CGO, Pure Go + Lua:** Statically compiled with the Go standard library and embedded Lua UI. Builds with `CGO_ENABLED=0`.
+* 📦 **Zero CGO, 100% Pure Go:** Statically compiled pure-Go application using LugoTUI's Go View Builder DSL (`CGO_ENABLED=0`).
 * 🎯 **Dynamic Actions & Batch Operations:** Context-aware buttons (Install / Remove / Upgrade), multi-selection (`Space`), and instant modal confirmations.
 
 ---
@@ -26,7 +26,7 @@ Stop waiting seconds for package queries. **PAKU** combines native concurrent Go
 
 ### Installation
 
-Requires **Go 1.26+** and Arch Linux with `pacman` (and optionally `yay` for AUR builds):
+Requires **Go 1.27+** and Arch Linux with `pacman` (and optionally `yay` for AUR builds):
 
 ```sh
 # Clone and install to ~/.local/bin/paku
@@ -51,9 +51,9 @@ paku -Rns alacritty  # Remove package with unneeded dependencies
 
 ---
 
-## Architecture: Go + LugoTUI Model
+## Architecture: Pure Go + LugoTUI DSL
 
-PAKU strictly separates backend systems programming from user interface declaration:
+PAKU strictly separates backend systems programming from declarative UI construction in pure Go:
 
 ```
 paku/
@@ -65,17 +65,14 @@ paku/
 │   ├── pacman/               # Parsers and command executors (pacman -Ss, -Qu, -Qen, -Qtdq)
 │   ├── cache/                # Thread-safe in-memory TTL store (RWMutex with auto-pruning)
 │   ├── service/              # Concurrent orchestration, version diffing, and caching
-│   └── tuihost/              # LugoTUI runner, PTY execution, and debounced task handlers
-├── ui/
-│   ├── app.lua               # Declarative UI tree (Flexbox layout, tables, modals, themes)
-│   └── embed.go              # Embedded default Lua assets via //go:embed
+│   └── tuihost/              # Pure-Go LugoTUI View Builder DSL (view.go, theme.go), PTY runner (exec.go), progress tracker, and handlers
 ├── Makefile
 └── go.mod
 ```
 
-1. **Go owns Concurrency, PTY & I/O:** Manages background goroutines, communicates with `pacman`/`yay` over PTYs, talks to AUR RPC v5, and exposes thread-safe state via `rt.StartTaskDebounced` and `rt.StartTaskNamed`.
-2. **Lua owns the View:** Declares widget trees (Flexbox panels, data tables, modals, action bars) using **LugoTUI**. Hot-reloads live from `ui/app.lua` during development.
-3. **Agent IPC Socket:** Supports headless verification and external JSON Lines socket integration via `--socket`.
+1. **Pure-Go Declarative View:** `internal/tuihost/view.go` and `theme.go` construct the widget tree (Flexbox panels, data tables, modals, Catppuccin Mocha palette, and keymaps) using LugoTUI's Go View Builder DSL.
+2. **Concurrent I/O & PTY Runtime:** `internal/tuihost/host.go`, `exec.go`, and `progress.go` run background tasks (`rt.StartTaskDebounced`, `rt.StartTaskNamed`), talk to `pacman`/`yay` over PTYs, and stream live output via `Program.Send`.
+3. **Agent IPC Socket:** Supports headless verification (`--check`) and external JSON Lines socket integration (`--socket`).
 
 ---
 

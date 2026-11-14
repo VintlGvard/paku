@@ -79,6 +79,41 @@ localpkg 1.0.0-1
 	}
 }
 
+func TestParsePacmanUpdates(t *testing.T) {
+	raw := ":: Searching AUR for updates...\n-> Missing AUR Debug Packages\n\x1b[1mcore/linux\x1b[0m 6.8.1 -> 6.8.2 [ignored]\nparu-bin 2.0.1 -> 2.0.3\n"
+	items := ParsePacmanUpdates(raw)
+	if len(items) != 2 {
+		t.Fatalf("expected 2 updates, got %d: %+v", len(items), items)
+	}
+	if items[0].Repo != "core" || items[0].Name != "linux" || items[0].Version != "6.8.1 -> 6.8.2" || items[0].Status != "pending" || items[0].Stats != "[ignored]" {
+		t.Fatalf("unexpected first update item: %+v", items[0])
+	}
+	if items[1].Repo != "aur" || items[1].Name != "paru-bin" || items[1].Version != "2.0.1 -> 2.0.3" || items[1].Stats != "-" {
+		t.Fatalf("unexpected second update item: %+v", items[1])
+	}
+}
+
+func TestParsePacmanInstalledAndOrphans(t *testing.T) {
+	installed := ParsePacmanInstalled("git 2.45.0-1\n\nneovim 0.10.0-1\n", "repo")
+	if len(installed) != 2 {
+		t.Fatalf("expected 2 installed items, got %d", len(installed))
+	}
+	if installed[0].Name != "git" || installed[0].Version != "2.45.0-1" || installed[0].Repo != "repo" || installed[0].Status != "installed" {
+		t.Fatalf("unexpected installed item: %+v", installed[0])
+	}
+
+	orphans := ParsePacmanOrphans("libfoo\n\n  libbar \n")
+	if len(orphans) != 2 {
+		t.Fatalf("expected 2 orphans, got %d", len(orphans))
+	}
+	if orphans[0].Repo != "orphan" || orphans[0].Name != "libfoo" || orphans[0].Status != "unneeded" {
+		t.Fatalf("unexpected first orphan item: %+v", orphans[0])
+	}
+	if orphans[1].Name != "libbar" {
+		t.Fatalf("unexpected second orphan item: %+v", orphans[1])
+	}
+}
+
 func TestLivePacmanOperations(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping live pacman tests in short mode")
