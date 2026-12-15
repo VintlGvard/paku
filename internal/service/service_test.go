@@ -87,6 +87,36 @@ func TestServiceSearchCache(t *testing.T) {
 	}
 }
 
+func TestEmptySearchCatalog(t *testing.T) {
+	bin := t.TempDir()
+	script := `#!/bin/sh
+case "$1" in
+-Q) echo 'zoo 1';;
+-Ss) test "$4" = . || exit 2
+echo 'first/zoo 1
+second/alpha 2
+    An editor
+second/zoo 3';;
+esac`
+	if err := os.WriteFile(filepath.Join(bin, "pacman"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	m := NewManager()
+	rows, err := m.Search(t.Context(), " ")
+	if err != nil || len(rows) != 2 || rows[0].Name != "alpha" || rows[0].Description != "An editor" || rows[1].Repo != "first" || rows[1].Status != pacman.Installed {
+		t.Fatalf("unexpected catalog: %v %v", rows, err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if cached, err := m.Search(t.Context(), ""); err != nil || len(cached) != 2 {
+		t.Fatal("catalog not cached", err)
+	}
+	m.ClearCache()
+	if _, err := m.Search(t.Context(), ""); err == nil {
+		t.Fatal("refresh must report missing pacman")
+	}
+}
+
 func TestSingleCharacterSearch(t *testing.T) {
 	bin := t.TempDir()
 	script := "#!/bin/sh\ncase \"$1\" in\n-Q) echo 'bash 1';;\n-Ss) echo 'core/bash 2';;\nesac\n"

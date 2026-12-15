@@ -34,7 +34,8 @@ paku --tui -- test            # literal query
 
 | Key | Action |
 |---|---|
-| Ctrl+F | Global search |
+| Ctrl+F | Global search across repositories and AUR |
+| [ / ] in table | Previous / next repository page |
 | Enter | Submit search immediately or inspect a table row |
 | ↑ ↓ / j k | Browse results |
 | 1–4 in table or Alt+1–4 | Search, Updates, Installed, Orphans |
@@ -45,6 +46,10 @@ paku --tui -- test            # literal query
 | Ctrl+R | Clear cached data and reload the current view |
 | ? | Show help |
 | Ctrl+Q / Ctrl+C | Quit while idle |
+
+With an empty search, PAKU lists packages from the local sync databases alphabetically, 200 per page. The first configured repository wins when names overlap. Press Enter to browse, then `[` or `]` to change pages. `/` filters the whole catalog. Clear the query to return to the catalog.
+
+In Updates, Installed and Orphans, the input filters only that tab. Press `/` from the table to focus it, Enter to browse matches, or Esc to clear. Ctrl+F switches to global search. Filtering does not limit a full system upgrade (F4) or orphan cleanup (F9).
 
 One character searches repositories after 500 ms. Two characters also search AUR after 350 ms. Longer queries wait 250 ms. Exact names rank first, followed by prefixes, hyphenated components, other name matches and description matches. Repository results can appear while AUR is pending. A warning identifies incomplete results. Very large responses show a preview with a total count. Refine the query to see omitted matches.
 

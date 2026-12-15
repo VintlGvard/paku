@@ -379,8 +379,78 @@ func TestLiveSearchFromUpdates(t *testing.T) {
 	if err := rt.Key(tcell.NewEventKey(tcell.KeyBackspace2, 0, tcell.ModNone)); err != nil {
 		t.Fatal(err)
 	}
-	if !isNodeHidden(rt, "busy_spinner") || r.selectedPkg != "" {
-		t.Fatal("clearing the query should cancel the search and clear the previous selection")
+	if !isNodeHidden(rt, "busy_spinner") || len(r.visible) != len(demoRows()) || r.selectedPkg != demoRows()[0].Name {
+		t.Fatal("clearing the query should cancel the search and restore the demo catalog")
+	}
+}
+
+func TestCatalogStartupAndClear(t *testing.T) {
+	bin := t.TempDir()
+	script := `#!/bin/sh
+case "$1" in
+-Q) echo 'bash 1';;
+-Ss) echo 'core/bash 1';;
+esac`
+	if err := os.WriteFile(filepath.Join(bin, "pacman"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	r := NewRunner(Config{})
+	rt := newTestRuntime(t, r)
+	defer rt.Close()
+	awaitCatalog := func() {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		for len(r.visible) == 0 {
+			select {
+			case result := <-rt.TaskResults():
+				if err := rt.HandleTask(result); err != nil {
+					t.Fatal(err)
+				}
+			case <-deadline:
+				t.Fatal("catalog not loaded")
+			}
+		}
+		if !r.inCatalog() || r.selectedPkg != "bash" || rt.Focus() != "search_box" {
+			t.Fatalf("unexpected catalog selection %q focus %s", r.selectedPkg, rt.Focus())
+		}
+	}
+	awaitCatalog()
+	for _, key := range []*tcell.EventKey{tcell.NewEventKey(tcell.KeyRune, 'z', tcell.ModNone), tcell.NewEventKey(tcell.KeyBackspace2, 0, tcell.ModNone)} {
+		if err := rt.Key(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	awaitCatalog()
+}
+
+func TestLocalUpdateSearch(t *testing.T) {
+	r := NewRunner(Config{TestMode: true, InitialMode: "updates"})
+	rt := newTestRuntime(t, r)
+	defer rt.Close()
+	rt.Layout(120, 30)
+	if isNodeHidden(rt, "filter_box") || !isNodeHidden(rt, "search_box") {
+		t.Fatal("updates should show only local input")
+	}
+	for _, key := range "/code" {
+		if err := rt.Key(tcell.NewEventKey(tcell.KeyRune, key, tcell.ModNone)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r.activeMode != "updates" || len(r.visible) != 1 || r.selectedPkg != "visual-studio-code-bin" || rt.String("search_query") != "" {
+		t.Fatalf("unexpected filtered updates: %s %v", r.activeMode, r.visible)
+	}
+	if err := rt.Key(tcell.NewEventKey(tcell.KeyCtrlF, 0, tcell.ModCtrl)); err != nil {
+		t.Fatal(err)
+	}
+	if r.activeMode != "search" || rt.Focus() != "search_box" {
+		t.Fatal("Ctrl+F did not leave the local filter", rt.Focus())
+	}
+	if err := rt.Action("mode_updates", nil); err != nil {
+		t.Fatal(err)
+	}
+	if r.filter != "code" || len(r.visible) != 1 || rt.String("local_filter") != "code" {
+		t.Fatal("lost updates filter")
 	}
 }
 

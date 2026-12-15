@@ -46,11 +46,11 @@ func RunCLI(args []string) {
 	if len(args) > 0 {
 		switch args[0] {
 		case "--paku-version":
-			fmt.Println("PAKU", appVersion)
+			fmt.Fprintln(os.Stdout, "PAKU", appVersion)
 			return
 		case "--paku-help":
-			fmt.Println("paku [query] | --installed | --updates | --orphans | --owns FILE | --demo | --check | --tui [query]")
-			fmt.Println(helpCheatsheetText)
+			fmt.Fprintln(os.Stdout, "paku [query] | --installed | --updates | --orphans | --owns FILE | --demo | --check | --tui [query]")
+			fmt.Fprintln(os.Stdout, helpCheatsheetText)
 			return
 		case "--owns":
 			if len(args) != 2 {

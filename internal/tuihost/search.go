@@ -32,16 +32,20 @@ func (r *Runner) switchToSearch(rt *tui.Runtime) {
 
 func (r *Runner) onSearchInput(rt *tui.Runtime, payload any, submit bool) {
 	q := strings.TrimSpace(payloadString(payload, "value", rt.String("search_query")))
-	if submit && q == "" {
-		return
-	}
 	if q == "" {
-		r.tabs["search"] = tabState{}
-		if r.activeMode == "search" {
-			r.selectedPkg, r.restore, r.filter, r.scope = "", "", "", ""
+		if !submit || r.activeMode != "search" || len(r.all) == 0 {
+			if r.activeMode == "search" {
+				r.selectedPkg, r.restore = "", ""
+			}
+			r.catalogPage = 0
+			r.resetListSelection(rt, "search", " Repositories ", "Loading packages…", "Loading packages…", "LOADING", cCyan)
+			r.resetFilter(rt)
+			r.restore = ""
+			r.startSearchTask(rt, "", 0)
 		}
-		r.lastSearch = ""
-		r.resetListSelection(rt, "search", " Packages (Search) ", defaultInspectorText, "Ready", "READY", cGreen)
+		if submit {
+			r.listFocus(rt)
+		}
 		return
 	}
 	if r.activeMode != "search" {
@@ -83,7 +87,23 @@ func (r *Runner) startSearchTask(rt *tui.Runtime, query string, delay time.Durat
 	r.searchID++
 	id := r.searchID
 	demo := r.cfg.TestMode
+	if query == "" {
+		if demo {
+			_ = r.loadTestRows(rt)
+			return
+		}
+		setStatus(rt, "Loading repository catalog…", "LOADING", cCyan)
+	}
 	_, err := rt.StartTaskDebounced("search", delay, "search_done", func(ctx context.Context) (map[string]any, error) {
+		if query == "" {
+			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			result := map[string]any{"query": "", "request": fmt.Sprint(id), "catalog": true}
+			if _, err := r.mgr.Search(ctx, ""); err != nil {
+				result["error"] = err.Error()
+			}
+			return result, nil
+		}
 		if demo {
 			var found []service.PackageRow
 			for _, p := range demoRows() {
@@ -136,7 +156,7 @@ func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
 		return
 	}
 	query := payloadString(payload, "query", "")
-	if r.activeMode != "search" || (query != "" && !strings.EqualFold(query, strings.TrimSpace(rt.String("search_query")))) {
+	if r.activeMode != "search" || !strings.EqualFold(query, strings.TrimSpace(rt.String("search_query"))) {
 		return
 	}
 	partial := payloadBool(payload, "partial", false)
@@ -163,6 +183,18 @@ func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
 		r.restore = ""
 		r.clearResults(rt, "Search failed: "+errMsg)
 		setStatus(rt, "Search failed: "+errMsg, "ERROR", cRed)
+		return
+	}
+	if payloadBool(payload, "catalog", false) {
+		catalog := r.mgr.CachedCatalog()
+		if len(catalog) == 0 {
+			r.all, r.visible, r.restore = nil, nil, ""
+			r.clearResults(rt, "No repository packages. Ctrl+R to retry.")
+			setStatus(rt, "Repository catalog empty", "EMPTY", cMuted)
+			return
+		}
+		r.acceptPackages(rt, catalog, true)
+		setStatus(rt, fmt.Sprintf("%d packages · Type to search repos and AUR", len(catalog)), "READY", cGreen)
 		return
 	}
 	if count > 0 {

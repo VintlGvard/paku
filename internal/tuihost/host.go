@@ -67,6 +67,9 @@ type Runner struct {
 	history        []string
 	historyIndex   int
 	searchID       uint64
+	catalogPage    int
+	catalog        bool
+	matchCount     int
 }
 
 func NewRunner(cfg Config) *Runner {
@@ -147,18 +150,12 @@ func (r *Runner) onReady(rt *tui.Runtime) {
 		_ = r.loadOrphansMode(rt)
 		return
 	}
-	if r.cfg.TestMode && r.cfg.InitialQuery == "" {
-		_ = r.loadTestRows(rt)
-		return
+	q := strings.TrimSpace(r.cfg.InitialQuery)
+	r.cfg.InitialQuery = ""
+	if q != "" {
+		_ = rt.Set("search_query", q)
 	}
-	if r.cfg.InitialQuery != "" {
-		q := strings.TrimSpace(r.cfg.InitialQuery)
-		r.cfg.InitialQuery = ""
-		if q != "" {
-			_ = rt.Set("search_query", q)
-			r.startSearchTask(rt, q, 0)
-		}
-	}
+	r.startSearchTask(rt, q, 0)
 }
 
 func (r *Runner) handleEvent(rt *tui.Runtime, event tui.HostEvent) error {

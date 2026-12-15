@@ -31,12 +31,13 @@ const (
 Navigation & Views:
   Start typing to search automatically.
   Enter:        Search now and focus results
+  [ / ]:        Previous / next repository page
   1 / F1:       Switch to Search View
   2:            Check for updates
   3:            Switch to Installed View (pacman -Qi)
   4:            Switch to Orphans View (pacman -Qtdi)
   Ctrl+F:       Global search
-  /:            Filter current list, Esc clears
+  /:            Filter this tab, Esc clears
   f:            Cycle Search / Installed filters
   c in Updates: Fresh check via checkupdates + yay
   Ctrl+R:       Refresh data

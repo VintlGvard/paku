@@ -119,7 +119,10 @@ func buildSearchRow() *tui.Node {
 			NavDown("pkg_table").
 			Key("Ctrl+P", "history").OnSubmit("on_search_submit").
 			OnChange("on_search_change"),
-		tui.Input("local_filter", "Filter this list…").SetID("filter_box").Hidden(true).Grow(1).Color(cFg, cSurface).OnChange("filter_change").OnSubmit("filter_done").NavDown("pkg_table"),
+		tui.Input("local_filter", "Filter this list…").
+			SetID("filter_box").Hidden(true).Grow(1).Color(cFg, cSurface).
+			Key("Ctrl+F", "focus_search").
+			OnChange("filter_change").OnSubmit("filter_done").NavDown("pkg_table"),
 		tui.Text("/ Filter · f Scope").SetID("filter_hint").FG(cCyan).Shrink(0),
 	).Height(1).Shrink(0).Gap(1)
 }
@@ -405,6 +408,8 @@ func packageTable(id string) *tui.Node {
 		OnChange("on_pkg_change").
 		Keymap(map[string]string{
 			"1":      "mode_search",
+			"[":      "catalog_prev",
+			"]":      "catalog_next",
 			"2":      "mode_updates",
 			"3":      "mode_installed",
 			"4":      "mode_orphans",

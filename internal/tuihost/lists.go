@@ -148,6 +148,12 @@ func (r *Runner) loadTestRows(rt *tui.Runtime) error {
 	return nil
 }
 
+func (r *Runner) focusLoadedList(rt *tui.Runtime) {
+	if isAllModalsHidden(rt) && !(rt.Focus() == "filter_box" && r.filter != "") {
+		_ = rt.SetFocus(r.tableID())
+	}
+}
+
 func (r *Runner) onUpdatesDone(rt *tui.Runtime, payload any) {
 	if r.activeMode != "updates" {
 		return
@@ -176,9 +182,7 @@ func (r *Runner) onUpdatesDone(rt *tui.Runtime, payload any) {
 	r.acceptRows(rt, rows)
 	if len(rows) > 0 {
 		setStatus(rt, fmt.Sprintf("%d updates pending", len(rows)), "UPDATES", cYellow)
-		if isAllModalsHidden(rt) {
-			_ = rt.SetFocus(r.tableID())
-		}
+		r.focusLoadedList(rt)
 		return
 	}
 	r.selectedPkg = ""
@@ -210,8 +214,8 @@ func (r *Runner) onInstalledDone(rt *tui.Runtime, payload any) {
 		return
 	}
 	r.acceptRows(rt, rows)
-	if len(rows) > 0 && isAllModalsHidden(rt) {
-		_ = rt.SetFocus(r.tableID())
+	if len(rows) > 0 {
+		r.focusLoadedList(rt)
 	}
 	if len(rows) == 0 {
 		r.selectedPkg = ""
@@ -238,9 +242,7 @@ func (r *Runner) onOrphansDone(rt *tui.Runtime, payload any) {
 	}
 	r.acceptRows(rt, rows)
 	if len(rows) > 0 {
-		if isAllModalsHidden(rt) {
-			_ = rt.SetFocus(r.tableID())
-		}
+		r.focusLoadedList(rt)
 		setStatus(rt, fmt.Sprintf("%d orphan packages found", len(rows)), "ORPHANS", cRed)
 		return
 	}

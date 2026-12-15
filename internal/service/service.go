@@ -92,12 +92,14 @@ func (m *Manager) status(ctx context.Context, name, ver string, fallback pacman.
 	return fallback
 }
 
+func (m *Manager) CachedCatalog() []PackageRow {
+	value, _ := m.cache.Get("search:")
+	rows, _ := value.([]PackageRow)
+	return rows
+}
+
 func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func([]PackageRow)) ([]PackageRow, error) {
 	query = strings.TrimSpace(query)
-	if query == "" {
-		return nil, nil
-	}
-
 	cacheKey := "search:" + strings.ToLower(query)
 	if val, ok := m.cache.Get(cacheKey); ok {
 		if rows, ok := val.([]PackageRow); ok {
@@ -122,10 +124,22 @@ func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func(
 	} else {
 		close(aurDone)
 	}
-	repoPkgs, repoErr := pacman.SearchRepo(ctx, query)
+	pattern := query
+	if query == "" {
+		pattern = "."
+	}
+	repoPkgs, repoErr := pacman.SearchRepo(ctx, pattern)
 	installedMap := <-installed
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
+	}
+	if query == "" {
+		slices.SortStableFunc(repoPkgs, func(a, b pacman.PackageItem) int {
+			return cmp.Compare(a.Name, b.Name)
+		})
+		repoPkgs = slices.CompactFunc(repoPkgs, func(a, b pacman.PackageItem) bool {
+			return a.Name == b.Name
+		})
 	}
 	rows := toRows(repoPkgs)
 	for i := range rows {
@@ -162,7 +176,7 @@ func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func(
 	if len(aurPkgs) > 0 {
 		rows = m.appendAUR(ctx, rows, aurPkgs, installedMap)
 	}
-	if !ranked || len(aurPkgs) > 0 {
+	if query != "" && (!ranked || len(aurPkgs) > 0) {
 		rank(rows, query)
 	}
 	if ctx.Err() != nil {
@@ -178,7 +192,7 @@ func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func(
 		return rows, fmt.Errorf("Installed package list unavailable")
 	}
 	const maxCachedRows = 1000
-	if len(rows) <= maxCachedRows {
+	if query == "" || len(rows) <= maxCachedRows {
 		m.cache.Set(cacheKey, rows)
 	}
 	return rows, nil

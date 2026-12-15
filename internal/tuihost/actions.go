@@ -111,18 +111,11 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 		},
 		"mode_search": func(rt *tui.Runtime, _ any) error {
 			r.switchToSearch(rt)
-			if q := strings.TrimSpace(rt.String("search_query")); q != "" {
-				r.startSearchTask(rt, q, 0)
-			} else if r.cfg.TestMode {
-				_ = r.loadTestRows(rt)
-			} else {
-				r.all = nil
-				r.visible = nil
-				r.clearResults(rt, defaultInspectorText)
-				setBusy(rt, false)
-			}
+			r.startSearchTask(rt, strings.TrimSpace(rt.String("search_query")), 0)
 			return nil
 		},
+		"catalog_prev": func(rt *tui.Runtime, _ any) error { r.changePage(rt, -1); return nil },
+		"catalog_next": func(rt *tui.Runtime, _ any) error { r.changePage(rt, 1); return nil },
 		"mode_updates": func(rt *tui.Runtime, _ any) error {
 			return r.loadUpdatesMode(rt)
 		},
@@ -265,11 +258,20 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 			return nil
 		},
 		"focus_search": func(rt *tui.Runtime, _ any) error {
+			changed := r.activeMode != "search"
+			if changed {
+				r.switchToSearch(rt)
+			}
 			r.detailOpen = false
 			r.layoutPanels(rt)
 			if !isNodeHidden(rt, "filter_box") {
 				r.resetFilter(rt)
-				r.renderRows(rt)
+				if !changed {
+					r.applyFilter(rt)
+				}
+			}
+			if changed {
+				r.startSearchTask(rt, strings.TrimSpace(rt.String("search_query")), 0)
 			}
 			_ = rt.SetFocus("search_box")
 			return nil
@@ -289,7 +291,7 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 			}
 			if !isNodeHidden(rt, "filter_box") || r.scope != "" {
 				r.resetFilter(rt)
-				r.renderRows(rt)
+				r.applyFilter(rt)
 			}
 			_ = rt.SetFocus(r.tableID())
 			return nil

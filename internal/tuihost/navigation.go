@@ -37,18 +37,33 @@ func (r *Runner) activate(rt *tui.Runtime, mode string) {
 			_ = rt.Patch(id, map[string]any{"nav_left": newID})
 		}
 	}
-	r.resetFilter(rt)
+	r.pin = false
 	saved := r.tabs[mode]
 	r.restore = saved.name
 	r.filter, r.scope = saved.filter, saved.scope
-	if r.filter != "" {
-		_ = rt.Set("local_filter", r.filter)
-		_ = rt.Patch("filter_box", map[string]any{"hidden": false})
-		_ = rt.Patch("search_box", map[string]any{"hidden": true})
-	}
+	_ = rt.Set("local_filter", r.filter)
+	r.showInput(rt)
 	r.detailOpen = false
 	r.layoutPanels(rt)
 	updateTabStyles(rt, mode)
+}
+
+func (r *Runner) showInput(rt *tui.Runtime) {
+	local := r.activeMode != "search" || r.filter != ""
+	placeholder := "Filter this list…"
+	if r.activeMode != "search" {
+		placeholder = "Filter " + r.activeMode + "…"
+	}
+	_ = rt.Patch("filter_box", map[string]any{"hidden": !local, "placeholder": placeholder})
+	_ = rt.Patch("search_box", map[string]any{"hidden": local})
+	input := "search_box"
+	if local {
+		input = "filter_box"
+	}
+	_ = rt.Patch(r.tableID(), map[string]any{"nav_up": input})
+	for _, id := range []string{"tab_search", "tab_updates", "tab_installed", "tab_orphans", "btn_help_toggle"} {
+		_ = rt.Patch(id, map[string]any{"nav_down": input})
+	}
 }
 
 func (r *Runner) layoutPanels(rt *tui.Runtime) {
@@ -104,7 +119,7 @@ func (r *Runner) filterHint(rt *tui.Runtime) {
 		if scope == "" {
 			scope = "all"
 		}
-		hint = fmt.Sprintf("%s · %d/%d", scope, len(r.visible), len(r.all))
+		hint = fmt.Sprintf("%s · %d/%d", scope, r.matchCount, len(r.all))
 	}
 	_ = rt.Patch("filter_hint", map[string]any{"text": hint})
 }

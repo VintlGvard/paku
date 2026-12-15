@@ -10,6 +10,37 @@ import (
 	"github.com/gdamore/tcell/v2"
 )
 
+func TestCatalogNavigation(t *testing.T) {
+	r := NewRunner(Config{TestMode: true})
+	rt := newTestRuntime(t, r)
+	defer rt.Close()
+	r.onSearchInput(rt, nil, true)
+	if rt.Focus() != "pkg_table" {
+		t.Fatal("empty submit should focus the catalog")
+	}
+	rows := make([]service.PackageRow, 401)
+	for i := range rows {
+		rows[i].Name = fmt.Sprintf("pkg%03d", i)
+	}
+	r.acceptPackages(rt, rows, true)
+	for _, step := range []struct {
+		key  rune
+		name string
+	}{{']', "pkg200"}, {']', "pkg400"}, {']', "pkg400"}, {'[', "pkg200"}} {
+		if err := rt.Key(tcell.NewEventKey(tcell.KeyRune, step.key, tcell.ModNone)); err != nil {
+			t.Fatal(err)
+		}
+		if r.selectedPkg != step.name || len(r.visible) > 200 {
+			t.Fatalf("key %c: %s (%d rows)", step.key, r.selectedPkg, len(r.visible))
+		}
+	}
+	r.filter = "pkg400"
+	r.applyFilter(rt)
+	if len(r.visible) != 1 || r.selectedPkg != "pkg400" {
+		t.Fatal("filter must cover all pages")
+	}
+}
+
 func TestTabPositionAndCompactInspector(t *testing.T) {
 	r := NewRunner(Config{TestMode: true})
 	rt := newTestRuntime(t, r)

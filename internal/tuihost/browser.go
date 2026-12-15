@@ -51,7 +51,12 @@ func decodeRows(rows []any) []service.PackageRow {
 }
 
 func (r *Runner) acceptRows(rt *tui.Runtime, rows []any) {
-	r.all = decodeRows(rows)
+	r.acceptPackages(rt, decodeRows(rows), false)
+}
+
+func (r *Runner) acceptPackages(rt *tui.Runtime, rows []service.PackageRow, catalog bool) {
+	r.catalog = catalog
+	r.all = rows
 	_ = rt.Patch(r.tableID(), map[string]any{"hidden": false})
 	if r.restore != "" {
 		r.pin = true
@@ -85,14 +90,63 @@ func matches(p service.PackageRow, scope, term string) bool {
 	return true
 }
 
-func (r *Runner) renderRows(rt *tui.Runtime) {
+const catalogPageSize = 200
+
+func (r *Runner) inCatalog() bool {
+	return r.activeMode == "search" && r.catalog
+}
+
+func (r *Runner) changePage(rt *tui.Runtime, delta int) {
+	next := r.catalogPage + delta
+	if !r.inCatalog() || len(r.all) == 0 || next < 0 || next*catalogPageSize >= r.matchCount {
+		return
+	}
+	r.catalogPage = next
+	r.pin = false
+	r.renderRows(rt)
+}
+
+func (r *Runner) collectVisible(rt *tui.Runtime) {
 	term := strings.ToLower(strings.TrimSpace(r.filter))
 	r.visible = r.visible[:0]
-	for _, p := range r.all {
-		if matches(p, r.scope, term) {
-			r.visible = append(r.visible, p)
+	if !r.inCatalog() {
+		for _, p := range r.all {
+			if matches(p, r.scope, term) {
+				r.visible = append(r.visible, p)
+			}
 		}
+		r.matchCount = len(r.visible)
+		return
 	}
+	var indices []int
+	r.matchCount = len(r.all)
+	filtered := term != "" || r.scope != ""
+	if filtered {
+		for i, p := range r.all {
+			if matches(p, r.scope, term) {
+				indices = append(indices, i)
+			}
+		}
+		r.matchCount = len(indices)
+	}
+	r.catalogPage = min(r.catalogPage, max(0, r.matchCount-1)/catalogPageSize)
+	start := r.catalogPage * catalogPageSize
+	for i := start; i < min(start+catalogPageSize, r.matchCount); i++ {
+		index := i
+		if filtered {
+			index = indices[i]
+		}
+		r.visible = append(r.visible, r.all[index])
+	}
+	title := fmt.Sprintf(" Repos · %d packages ", r.matchCount)
+	if r.matchCount > catalogPageSize {
+		title = fmt.Sprintf(" Repos · %d–%d / %d · [ ] Pages ", start+1, start+len(r.visible), r.matchCount)
+	}
+	_ = rt.Patch("table_panel", map[string]any{"title": title})
+}
+
+func (r *Runner) renderRows(rt *tui.Runtime) {
+	r.collectVisible(rt)
 	// LugoTUI keeps a numeric cursor on ordinary rows. When a late AUR
 	// response arrives, keep the user's current package under that cursor.
 	index := max(0, min(rt.State(r.tableID()).Selected, len(r.visible)-1))
@@ -196,6 +250,9 @@ func (r *Runner) renderRows(rt *tui.Runtime) {
 
 func (r *Runner) cycleScope(rt *tui.Runtime) {
 	scopes := []string{"", "repo", "aur", "installed", "available"}
+	if r.inCatalog() {
+		scopes = []string{"", "installed", "available"}
+	}
 	if r.activeMode == "installed" {
 		scopes = []string{"", "explicit", "dependency", "repo", "foreign"}
 	} else if r.activeMode != "search" {
@@ -206,6 +263,9 @@ func (r *Runner) cycleScope(rt *tui.Runtime) {
 }
 
 func (r *Runner) applyFilter(rt *tui.Runtime) {
+	if r.inCatalog() {
+		r.catalogPage = 0
+	}
 	r.pin = false
 	r.renderRows(rt)
 }
@@ -215,8 +275,7 @@ func (r *Runner) resetFilter(rt *tui.Runtime) {
 	r.scope = ""
 	r.pin = false
 	_ = rt.Set("local_filter", "")
-	_ = rt.Patch("filter_box", map[string]any{"hidden": true})
-	_ = rt.Patch("search_box", map[string]any{"hidden": false})
+	r.showInput(rt)
 	_ = rt.Patch("filter_hint", map[string]any{"text": "/ Filter · f Scope"})
 }
 
@@ -231,11 +290,7 @@ func (r *Runner) refresh(rt *tui.Runtime) {
 	case "orphans":
 		_ = r.loadOrphansMode(rt)
 	default:
-		if q := strings.TrimSpace(rt.String("search_query")); q != "" {
-			r.startSearchTask(rt, q, 0)
-		} else if r.cfg.TestMode {
-			_ = r.loadTestRows(rt)
-		}
+		r.startSearchTask(rt, strings.TrimSpace(rt.String("search_query")), 0)
 	}
 }
 
