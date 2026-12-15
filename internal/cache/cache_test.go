@@ -6,6 +6,35 @@ import (
 	"time"
 )
 
+func BenchmarkCacheWrite(b *testing.B) {
+	c := New(time.Minute)
+	keys := make([]string, 180)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("info:%d", i)
+		c.Set(keys[i], i)
+	}
+	i := 0
+	for b.Loop() {
+		c.Set(keys[i], true)
+		i = (i + 1) % len(keys)
+	}
+}
+
+func TestCacheCapacity(t *testing.T) {
+	c := New(time.Minute)
+	for i := range 200 {
+		c.Set(fmt.Sprint(i), i)
+	}
+	c.Set("0", "updated")
+	c.Set("new", true)
+	if v, ok := c.Get("0"); !ok || v != "updated" || len(c.items) != 200 {
+		t.Fatalf("lost fresh entries: %v, size %d", v, len(c.items))
+	}
+	if _, ok := c.Get("1"); ok {
+		t.Fatal("expected oldest entry to be evicted")
+	}
+}
+
 func TestCache(t *testing.T) {
 	t.Run("GetAndSet", func(t *testing.T) {
 		c := New(1 * time.Minute)
