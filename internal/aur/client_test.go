@@ -4,8 +4,38 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
+
+func TestRateLimitStopsSubsequentSearches(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "120")
+		w.WriteHeader(429)
+	}))
+	defer server.Close()
+	client := NewClient()
+	client.baseURL = server.URL
+	for _, q := range []string{"ne", "neo", "neovim"} {
+		if _, err := client.Search(t.Context(), q); err == nil || !strings.Contains(err.Error(), "429") {
+			t.Fatalf("missing rate limit for %s: %v", q, err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("sent %d requests after rate limit, want 1 total", calls.Load())
+	}
+	if remaining := time.Until(client.retryAt); remaining < 119*time.Second || remaining > 120*time.Second {
+		t.Fatalf("Retry-After ignored: %s", remaining)
+	}
+	client.retryAt = time.Now().Add(-time.Second)
+	if _, err := client.Search(t.Context(), "retry"); err == nil || calls.Load() != 2 {
+		t.Fatal("expired cooldown did not allow retry")
+	}
+}
 
 func TestAURSearch(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

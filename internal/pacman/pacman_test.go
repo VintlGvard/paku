@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/VintlGvard/paku/internal/aur"
 )
 
 func TestQueryDiagnosticsAreNotPackages(t *testing.T) {
@@ -29,7 +31,7 @@ func TestQueryDiagnosticsAreNotPackages(t *testing.T) {
 	if rows, err := ListOrphans(ctx); err == nil || len(rows) != 0 {
 		t.Errorf("orphans: %v, %v", rows, err)
 	}
-	if rows, _, err := ListUpdates(ctx); err == nil || len(rows) != 0 {
+	if rows, _, err := ListUpdates(ctx, aur.NewClient()); err == nil || len(rows) != 0 {
 		t.Errorf("updates: %v, %v", rows, err)
 	}
 }
@@ -158,7 +160,7 @@ func TestLivePacmanOperations(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("ListUpdates", func(t *testing.T) {
-		items, _, err := ListUpdates(ctx)
+		items, _, err := ListUpdates(ctx, aur.NewClient())
 		if err != nil {
 			t.Fatalf("ListUpdates failed: %v", err)
 		}
@@ -180,7 +182,7 @@ func TestLivePacmanOperations(t *testing.T) {
 	})
 
 	t.Run("PackageInfo", func(t *testing.T) {
-		info, err := PackageInfo(ctx, "coreutils")
+		info, err := PackageInfo(ctx, aur.NewClient(), "coreutils")
 		if err != nil || !strings.Contains(info, "coreutils") {
 			t.Fatalf("PackageInfo(coreutils) failed: %v, out: %s", err, info)
 		}
@@ -221,7 +223,7 @@ esac
 	if got, err := Files(t.Context(), "bash"); got != "/usr/bin/bash\n" || err != nil {
 		t.Fatal(got, err)
 	}
-	if _, err := PKGBUILD(t.Context(), "bash"); err == nil || !strings.Contains(err.Error(), "offline") {
+	if _, err := PKGBUILD(t.Context(), aur.NewClient(), "bash"); err == nil || !strings.Contains(err.Error(), "offline") {
 		t.Fatal(err)
 	}
 }
@@ -281,24 +283,25 @@ func TestDetailedInventoryAndFreshUpdates(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Size != "512 KiB" || rows[0].Status != Orphan {
 		t.Fatal(rows, err)
 	}
-	if _, _, err := FreshUpdates(t.Context()); err == nil {
+	client := aur.NewClient()
+	if _, _, err := FreshUpdates(t.Context(), client); err == nil {
 		t.Fatal("missing helper")
 	}
 	write("checkupdates", "echo 'foo 1 -> 2'")
 	write("yay", "exit 42")
-	rows, partial, err := FreshUpdates(t.Context())
+	rows, partial, err := FreshUpdates(t.Context(), client)
 	if err != nil || !partial || len(rows) != 1 || rows[0].Repo != "repo" {
 		t.Fatal(rows, partial, err)
 	}
 	write("checkupdates", "exit 2")
 	write("yay", `[ "$1" = -Qua ] || exit 3
  echo 'bar 3 -> 4'`)
-	rows, partial, err = FreshUpdates(t.Context())
+	rows, partial, err = FreshUpdates(t.Context(), client)
 	if err != nil || partial || len(rows) != 1 || rows[0].Repo != "aur" {
 		t.Fatal(rows, partial, err)
 	}
 	write("checkupdates", "exit 1")
-	if _, _, err := FreshUpdates(t.Context()); err == nil {
+	if _, _, err := FreshUpdates(t.Context(), client); err == nil {
 		t.Fatal("failure interpreted as empty")
 	}
 }

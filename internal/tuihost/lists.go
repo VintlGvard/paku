@@ -180,6 +180,15 @@ func (r *Runner) onUpdatesDone(rt *tui.Runtime, payload any) {
 		_ = rt.Patch("table_panel", map[string]any{"title": " Repo Updates · AUR unavailable "})
 	}
 	r.acceptRows(rt, rows)
+	if limit := r.mgr.AURRateLimit(); repoOnly && limit != nil {
+		setStatus(rt, fmt.Sprintf("%d repo updates · %s", len(rows), limit), "PARTIAL", cYellow)
+		if len(rows) == 0 {
+			_ = rt.Patch("inspector_viewport", map[string]any{"text": "No repository updates.\n" + limit.Error()})
+		} else {
+			r.focusLoadedList(rt)
+		}
+		return
+	}
 	if len(rows) > 0 {
 		setStatus(rt, fmt.Sprintf("%d updates pending", len(rows)), "UPDATES", cYellow)
 		r.focusLoadedList(rt)

@@ -51,7 +51,9 @@ With an empty search, PAKU lists packages from the local sync databases alphabet
 
 In Updates, Installed and Orphans, the input filters only that tab. Press `/` from the table to focus it, Enter to browse matches, or Esc to clear. Ctrl+F switches to global search. Filtering does not limit a full system upgrade (F4) or orphan cleanup (F9).
 
-One character searches repositories after 500 ms. Two characters also search AUR after 350 ms. Longer queries wait 250 ms. Exact names rank first, followed by prefixes, hyphenated components, other name matches and description matches. Repository results can appear while AUR is pending. A warning identifies incomplete results. Very large responses show a preview with a total count. Refine the query to see omitted matches.
+Repository search waits 500 ms for one character, 350 ms for two and 250 ms for longer queries. AUR search starts after 900 ms of inactivity with at least two characters. Enter skips the delay. Exact names rank first, followed by prefixes, hyphenated components, other name matches and description matches. Repository results can appear while AUR is pending. A warning identifies incomplete results. Very large responses show a preview with a total count. Refine the query to see omitted matches.
+
+After an AUR rate limit (HTTP 429), PAKU pauses AUR searches and read-only yay queries in the current session for the server's `Retry-After` interval or five minutes by default. Local repository searches and filters still work. Ctrl+R clears cached data but respects the pause. Retry manually after the displayed time.
 
 Each tab remembers its filter, selected package and scroll position during the session. Below 90 columns, Enter opens the inspector in place of the list and Esc returns.
 

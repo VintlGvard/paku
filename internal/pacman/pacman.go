@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/VintlGvard/paku/internal/aur"
 )
 
 var (
@@ -152,8 +154,22 @@ func InstalledPackages(ctx context.Context) (map[string]string, error) {
 	return pkgs, nil
 }
 
-func ListUpdates(ctx context.Context) (items []PackageItem, repoOnly bool, err error) {
-	out, err := execCmd(ctx, "yay", "-Qu", "--color=never")
+func queryYay(ctx context.Context, client *aur.Client, args ...string) (string, error) {
+	if err := client.RateLimit(); err != nil {
+		return "", err
+	}
+	out, err := execCmd(ctx, "yay", args...)
+	if err != nil {
+		message := strings.ToLower(err.Error())
+		if strings.Contains(message, "status 429") || strings.Contains(message, "rate limit reached") || strings.Contains(message, "429 too many requests") {
+			return "", client.Pause("")
+		}
+	}
+	return out, err
+}
+
+func ListUpdates(ctx context.Context, client *aur.Client) (items []PackageItem, repoOnly bool, err error) {
+	out, err := queryYay(ctx, client, "-Qu", "--color=never")
 	if err == nil || isEmptyQueryExit(err, out) {
 		items = ParsePacmanUpdates(out)
 		if len(items) > 0 || strings.TrimSpace(out) == "" {
@@ -351,23 +367,27 @@ func ParsePacmanOrphans(raw string) []PackageItem {
 	return items
 }
 
-func PackageInfo(ctx context.Context, name string) (string, error) {
-	out, err := execCmd(ctx, "yay", "-Si", "--", name)
+func PackageInfo(ctx context.Context, client *aur.Client, name string) (string, error) {
+	out, err := RepoInfo(ctx, name)
 	if err == nil && strings.TrimSpace(out) != "" {
 		return out, nil
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	out, err = execCmd(ctx, "pacman", "-Si", "--", name)
+	out, err = queryYay(ctx, client, "-Si", "--", name)
 	if err == nil && strings.TrimSpace(out) != "" {
 		return out, nil
 	}
-	return execCmd(ctx, "pacman", "-Qi", "--", name)
+	local, localErr := LocalInfo(ctx, name)
+	if limit := client.RateLimit(); localErr != nil && limit != nil {
+		return "", limit
+	}
+	return local, localErr
 }
 
-func PKGBUILD(ctx context.Context, name string) (string, error) {
-	out, err := execCmd(ctx, "yay", "-Gp", "--", name)
+func PKGBUILD(ctx context.Context, client *aur.Client, name string) (string, error) {
+	out, err := queryYay(ctx, client, "-Gp", "--", name)
 	if err != nil || strings.TrimSpace(out) == "" {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
@@ -411,7 +431,7 @@ func Compare(ctx context.Context, local, available string) Status {
 }
 
 // FreshUpdates uses checkupdates' separate database only on explicit request.
-func FreshUpdates(ctx context.Context) ([]PackageItem, bool, error) {
+func FreshUpdates(ctx context.Context, client *aur.Client) ([]PackageItem, bool, error) {
 	out, err := execCmd(ctx, "checkupdates")
 	var exit *exec.ExitError
 	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 2) {
@@ -421,7 +441,7 @@ func FreshUpdates(ctx context.Context) ([]PackageItem, bool, error) {
 	for i := range rows {
 		rows[i].Repo = "repo"
 	}
-	raw, err := execCmd(ctx, "yay", "-Qua", "--color=never")
+	raw, err := queryYay(ctx, client, "-Qua", "--color=never")
 	if ctx.Err() != nil {
 		return nil, false, ctx.Err()
 	}

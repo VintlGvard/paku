@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -33,6 +35,37 @@ type response struct {
 type Client struct {
 	httpClient *http.Client
 	baseURL    string
+	mu         sync.Mutex
+	retryAt    time.Time
+}
+
+func (c *Client) RateLimit() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Now().Before(c.retryAt) {
+		return rateLimitError(c.retryAt)
+	}
+	return nil
+}
+
+func rateLimitError(until time.Time) error {
+	return fmt.Errorf("AUR rate limit (429) · retry after %s", until.Local().Format("15:04:05"))
+}
+
+func (c *Client) Pause(retryAfter string) error {
+	now := time.Now()
+	until := now.Add(5 * time.Minute)
+	if seconds, err := strconv.ParseUint(retryAfter, 10, 32); err == nil && seconds > 0 {
+		until = now.Add(time.Duration(seconds) * time.Second)
+	} else if date, err := http.ParseTime(retryAfter); err == nil && date.After(now) {
+		until = date
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if until.After(c.retryAt) {
+		c.retryAt = until
+	}
+	return rateLimitError(c.retryAt)
 }
 
 func NewClient() *Client {
@@ -51,6 +84,9 @@ func (c *Client) Search(ctx context.Context, query string) ([]Package, error) {
 	if !CanSearch(query) {
 		return nil, nil
 	}
+	if err := c.RateLimit(); err != nil {
+		return nil, err
+	}
 	reqURL := fmt.Sprintf("%s/search/%s", c.baseURL, url.PathEscape(query))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
@@ -62,6 +98,9 @@ func (c *Client) Search(ctx context.Context, query string) ([]Package, error) {
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return nil, c.Pause(resp.Header.Get("Retry-After"))
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("aur rpc error: status %d", resp.StatusCode)
 	}

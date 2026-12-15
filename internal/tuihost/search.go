@@ -113,7 +113,11 @@ func (r *Runner) startSearchTask(rt *tui.Runtime, query string, delay time.Durat
 			}
 			return searchResults(query, found, false), nil
 		}
-		rows, err := r.mgr.Search(ctx, query, func(repoRows []service.PackageRow) {
+		var aurDelay time.Duration
+		if delay > 0 {
+			aurDelay = 900*time.Millisecond - delay
+		}
+		rows, err := r.mgr.SearchWithDelay(ctx, query, aurDelay, func(repoRows []service.PackageRow) {
 			if ctx.Err() != nil {
 				return
 			}

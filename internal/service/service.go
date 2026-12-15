@@ -50,6 +50,10 @@ func (m *Manager) ClearCache() {
 	m.cache.Clear()
 }
 
+func (m *Manager) AURRateLimit() error {
+	return m.aurClient.RateLimit()
+}
+
 func (m *Manager) getInstalledMap(ctx context.Context) map[string]string {
 	if val, ok := m.cache.Get("installed:map"); ok {
 		if mp, ok := val.(map[string]string); ok {
@@ -99,6 +103,10 @@ func (m *Manager) CachedCatalog() []PackageRow {
 }
 
 func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func([]PackageRow)) ([]PackageRow, error) {
+	return m.SearchWithDelay(ctx, query, 0, onRepoFound...)
+}
+
+func (m *Manager) SearchWithDelay(ctx context.Context, query string, aurDelay time.Duration, onRepoFound ...func([]PackageRow)) ([]PackageRow, error) {
 	query = strings.TrimSpace(query)
 	cacheKey := "search:" + strings.ToLower(query)
 	if val, ok := m.cache.Get(cacheKey); ok {
@@ -119,6 +127,13 @@ func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func(
 	if searchAUR {
 		go func() {
 			defer close(aurDone)
+			if aurDelay > 0 && m.aurClient.RateLimit() == nil {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(aurDelay):
+				}
+			}
 			aurPkgs, aurErr = m.aurClient.Search(ctx, query)
 		}()
 	} else {
@@ -255,7 +270,7 @@ func (m *Manager) Details(ctx context.Context, name, source string) (PackageDeta
 	case "repo":
 		info, err = pacman.RepoInfo(ctx, name)
 	default:
-		info, err = pacman.PackageInfo(ctx, name)
+		info, err = pacman.PackageInfo(ctx, m.aurClient, name)
 	}
 	if ctx.Err() != nil {
 		return PackageDetails{}, ctx.Err()
@@ -290,7 +305,7 @@ func (m *Manager) GetPKGBUILD(ctx context.Context, name string) (string, error) 
 		}
 	}
 
-	content, err := pacman.PKGBUILD(ctx, name)
+	content, err := pacman.PKGBUILD(ctx, m.aurClient, name)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -317,7 +332,7 @@ func toRows(items []pacman.PackageItem) []PackageRow {
 }
 
 func (m *Manager) ListUpdates(ctx context.Context) ([]PackageRow, bool, error) {
-	items, repoOnly, err := pacman.ListUpdates(ctx)
+	items, repoOnly, err := pacman.ListUpdates(ctx, m.aurClient)
 	return toRows(items), repoOnly, err
 }
 
@@ -406,6 +421,6 @@ func rank(rows []PackageRow, query string) {
 }
 
 func (m *Manager) FreshUpdates(ctx context.Context) ([]PackageRow, bool, error) {
-	items, partial, err := pacman.FreshUpdates(ctx)
+	items, partial, err := pacman.FreshUpdates(ctx, m.aurClient)
 	return toRows(items), partial, err
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -84,6 +85,45 @@ func TestServiceSearchCache(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].Name != "ripgrep" {
 		t.Fatalf("expected cached row, got: %+v", rows)
+	}
+}
+
+func TestYayRateLimitSharedWithSearch(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	log := filepath.Join(bin, "calls")
+	for name, script := range map[string]string{
+		"yay": "echo x >> '" + log + "'\necho 'status 429: Rate limit reached' >&2\nexit 1",
+		"pacman": `case "$1" in
+-Qu) echo 'bash 1 -> 2';;
+-Ss) echo 'core/bash 2';;
+-Q) echo 'bash 2';;
+-Si) echo 'Name : bash';;
+esac`,
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := NewManager()
+	for range 2 {
+		rows, partial, err := m.ListUpdates(t.Context())
+		if err != nil || !partial || len(rows) != 1 {
+			t.Fatalf("repo fallback: %v %v %v", rows, partial, err)
+		}
+		m.ClearCache()
+	}
+	if _, err := m.GetDetails(t.Context(), "bash"); err != nil {
+		t.Fatal(err)
+	}
+	if m.aurClient.RateLimit() == nil {
+		t.Fatal("yay did not pause AUR RPC")
+	}
+	if rows, err := m.Search(t.Context(), "bash"); len(rows) != 1 || err == nil || !strings.Contains(err.Error(), "429") {
+		t.Fatalf("want partial results and cooldown, got %v %v", rows, err)
+	}
+	if data, err := os.ReadFile(log); err != nil || string(data) != "x\n" {
+		t.Fatalf("expected one yay call, got %q: %v", data, err)
 	}
 }
 
