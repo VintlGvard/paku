@@ -2,10 +2,44 @@ package pacman
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestQueryDiagnosticsAreNotPackages(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho 'error: invalid database' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "pacman"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	ctx := t.Context()
+	if rows, err := SearchRepo(ctx, "a"); err == nil || len(rows) != 0 {
+		t.Errorf("search: %v, %v", rows, err)
+	}
+	if rows, err := InstalledPackages(ctx); err == nil || len(rows) != 0 {
+		t.Errorf("installed map: %v, %v", rows, err)
+	}
+	if rows, err := ListInstalled(ctx); err == nil || len(rows) != 0 {
+		t.Errorf("installed: %v, %v", rows, err)
+	}
+	if rows, err := ListOrphans(ctx); err == nil || len(rows) != 0 {
+		t.Errorf("orphans: %v, %v", rows, err)
+	}
+	if rows, _, err := ListUpdates(ctx); err == nil || len(rows) != 0 {
+		t.Errorf("updates: %v, %v", rows, err)
+	}
+}
+
+func BenchmarkParseSearch(b *testing.B) {
+	raw := strings.Repeat("extra/example 1.0-1 [installed: 0.9-1]\n    Package description\n", 24000)
+	for b.Loop() {
+		ParsePacmanSearch(raw)
+	}
+}
 
 func TestParsePacmanSearch(t *testing.T) {
 	tests := []struct {
