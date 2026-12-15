@@ -15,6 +15,7 @@ var (
 
 	totalDownloadSizeRegex = regexp.MustCompile(`(?:Total\s+)?Download\s+Size:\s*([0-9.]+)\s*([A-Za-z]+)`)
 	dlFileRegex            = regexp.MustCompile(`Downloading\s+([^.\s\r\n]+\.?[^\s\r\n]*)`)
+	downloadingRegex       = regexp.MustCompile(`(?i)downloading`)
 	curlLeadingPctRegex    = regexp.MustCompile(`^\s*(\d+)\s+([0-9.]+[kKmMgGtT]?)`)
 	sizeRatioRegex         = regexp.MustCompile(`([0-9.]+)\s*([A-Za-z]+)\s*/\s*([0-9.]+)\s*([A-Za-z]+)`)
 	singleSizeRegex        = regexp.MustCompile(`([0-9.]+)\s*([KkMmGg]i?B)`)
@@ -42,9 +43,16 @@ func stripTerminalSequences(raw string) string {
 	if !strings.ContainsRune(raw, '\x1b') {
 		return raw
 	}
-	s := ansiCSIRegex.ReplaceAllString(raw, "")
-	s = ansiCharsetRegex.ReplaceAllString(s, "")
-	return ansiOSCRegex.ReplaceAllString(s, "")
+	if strings.Contains(raw, "\x1b[") {
+		raw = ansiCSIRegex.ReplaceAllString(raw, "")
+	}
+	if strings.Contains(raw, "\x1b(") {
+		raw = ansiCharsetRegex.ReplaceAllString(raw, "")
+	}
+	if strings.Contains(raw, "\x1b]") {
+		raw = ansiOSCRegex.ReplaceAllString(raw, "")
+	}
+	return raw
 }
 
 func cleanTerminalChunk(raw string) string {
@@ -88,22 +96,26 @@ type progressUpdate struct {
 	progressChanged bool
 }
 
-func (t *execProgressTracker) processChunk(raw string) progressUpdate {
+func (t *execProgressTracker) processChunk(chunk string) progressUpdate {
 	var out progressUpdate
-	if !t.active || raw == "" {
+	if !t.active || chunk == "" {
 		return out
 	}
 
-	chunk := stripTerminalSequences(raw)
 	newP := t.progress
 
-	for line := range strings.FieldsFuncSeq(chunk, func(r rune) bool { return r == '\r' || r == '\n' }) {
-		if m := totalDownloadSizeRegex.FindStringSubmatch(line); len(m) == 3 {
-			if mb, ok := parseSizeMB(m[1], m[2]); ok && mb > 0 {
-				t.totalDownloadMB = mb
-				t.downloadActive = true
-			}
+	for line := range strings.SplitSeq(chunk, "\n") {
+		if line == "" {
 			continue
+		}
+		if strings.Contains(line, "Size:") {
+			if m := totalDownloadSizeRegex.FindStringSubmatch(line); len(m) == 3 {
+				if mb, ok := parseSizeMB(m[1], m[2]); ok && mb > 0 {
+					t.totalDownloadMB = mb
+					t.downloadActive = true
+				}
+				continue
+			}
 		}
 
 		switch {
@@ -125,7 +137,7 @@ func (t *execProgressTracker) processChunk(raw string) progressUpdate {
 			strings.Contains(line, "% Total") ||
 			strings.Contains(line, "% Received") ||
 			strings.Contains(line, "Resuming transfer") ||
-			strings.Contains(strings.ToLower(line), "downloading"):
+			downloadingRegex.MatchString(line):
 			t.downloadActive = true
 		}
 
@@ -153,7 +165,7 @@ func (t *execProgressTracker) processChunk(raw string) progressUpdate {
 		case strings.Contains(line, "==> Validating source files") ||
 			strings.Contains(line, "==> Extracting sources") ||
 			strings.Contains(line, "==> Checking runtime dependencies") ||
-			stepProgressRegex.MatchString(line):
+			(strings.Contains(line, "(") && stepProgressRegex.MatchString(line)):
 			t.downloadActive = false
 		}
 

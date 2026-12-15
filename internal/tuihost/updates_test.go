@@ -38,6 +38,32 @@ func newTestRuntime(t *testing.T, r *Runner) *tui.Runtime {
 	return rt
 }
 
+func TestStaleInspectorResults(t *testing.T) {
+	r := NewRunner(Config{TestMode: true})
+	rt := newTestRuntime(t, r)
+	defer rt.Close()
+	name := r.selectedPkg
+	r.togglePKGBUILD(rt)
+	r.onInfoDone(rt, map[string]any{"name": name, "info": "late"})
+	if !strings.Contains(cellText(rt.Node("inspector_viewport").Props["text"]), "pkgname=") {
+		t.Error("late details replaced PKGBUILD")
+	}
+	r.onSearchDone(rt, map[string]any{"rows": []any{}})
+	r.onPKGBUILDDone(rt, map[string]any{"name": name, "pkgbuild": "late"})
+	if r.pkgURL != "" || !strings.Contains(cellText(rt.Node("inspector_viewport").Props["text"]), "No packages") {
+		t.Error("empty search retained previous package")
+	}
+}
+
+func BenchmarkProgress(b *testing.B) {
+	raw := strings.Repeat("\x1b[32mCompiling example v1.2.3\x1b[0m\r\n", 100)
+	var tracker execProgressTracker
+	tracker.reset()
+	for b.Loop() {
+		tracker.processChunk(cleanTerminalChunk(raw))
+	}
+}
+
 func TestDemoTabsAndInspector(t *testing.T) {
 	rt := newTestRuntime(t, NewRunner(Config{TestMode: true}))
 	defer rt.Close()

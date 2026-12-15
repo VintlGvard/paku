@@ -374,17 +374,12 @@ func updateTabStyles(rt *tui.Runtime, activeTab string) {
 
 func updateActionButtons(rt *tui.Runtime, status string) {
 	switch status {
-	case "installed":
-		_ = rt.Patch("btn_install", map[string]any{"hidden": true})
-		_ = rt.Patch("btn_upgrade_pkg", map[string]any{"hidden": true})
-		_ = rt.Patch("btn_remove", map[string]any{"hidden": false})
-		_ = rt.Patch("pkg_table", map[string]any{"nav_right": "btn_remove"})
 	case "pending", "update":
 		_ = rt.Patch("btn_install", map[string]any{"hidden": true})
 		_ = rt.Patch("btn_upgrade_pkg", map[string]any{"hidden": false})
 		_ = rt.Patch("btn_remove", map[string]any{"hidden": false})
 		_ = rt.Patch("pkg_table", map[string]any{"nav_right": "btn_upgrade_pkg"})
-	case "unneeded", "orphan":
+	case "installed", "unneeded", "orphan":
 		_ = rt.Patch("btn_install", map[string]any{"hidden": true})
 		_ = rt.Patch("btn_upgrade_pkg", map[string]any{"hidden": true})
 		_ = rt.Patch("btn_remove", map[string]any{"hidden": false})
@@ -416,6 +411,9 @@ func (r *Runner) updateMarkedStatus(rt *tui.Runtime) {
 }
 
 func (r *Runner) switchToSearch(rt *tui.Runtime) {
+	if r.activeMode != "search" {
+		rt.CancelTaskNamed(r.activeMode)
+	}
 	updateTabStyles(rt, "search")
 	r.activeMode = "search"
 	_ = rt.Patch("table_panel", map[string]any{"title": " Packages (Search) "})
@@ -424,18 +422,25 @@ func (r *Runner) switchToSearch(rt *tui.Runtime) {
 }
 
 func (r *Runner) resetListSelection(rt *tui.Runtime, activeTab, panelTitle, viewportText, statusMsg, badge, badgeFG string) {
-	rt.CancelTaskNamed("search")
+	rt.CancelTaskNamed(r.activeMode)
 	updateTabStyles(rt, activeTab)
 	r.activeMode = activeTab
+	_ = rt.Patch("table_panel", map[string]any{"title": panelTitle})
+	r.clearResults(rt, viewportText)
+	setBusy(rt, activeTab != "search")
+	setStatus(rt, statusMsg, badge, badgeFG)
+}
+
+func (r *Runner) clearResults(rt *tui.Runtime, viewportText string) {
+	rt.CancelTaskNamed("info")
+	rt.CancelTaskNamed("pkgbuild")
+	r.pkgURL = ""
 	r.selectedPkg = ""
 	r.selectedStatus = "-"
-	_ = rt.Patch("table_panel", map[string]any{"title": panelTitle})
 	_ = rt.Patch("pkg_table", map[string]any{"rows": []any{}})
 	updateActionButtons(rt, "-")
 	_ = rt.Patch("inspector_panel", map[string]any{"title": " Inspector "})
 	_ = rt.Patch("inspector_viewport", map[string]any{"text": viewportText, "show_line_numbers": false})
-	setBusy(rt, true)
-	setStatus(rt, statusMsg, badge, badgeFG)
 }
 
 func (r *Runner) loadUpdatesMode(rt *tui.Runtime) error {
@@ -472,7 +477,7 @@ func (r *Runner) loadInstalledMode(rt *tui.Runtime) error {
 		r.onInstalledDone(rt, map[string]any{"rows": rowsToAny(mockInstalled)})
 		return nil
 	}
-	_, err := rt.StartTask("installed_done", func(ctx context.Context) (map[string]any, error) {
+	_, err := rt.StartTaskNamed("installed", "installed_done", func(ctx context.Context) (map[string]any, error) {
 		rows, err := r.mgr.ListInstalled(ctx)
 		if err != nil {
 			return map[string]any{"rows": []any{}, "count": 0, "error": err.Error()}, nil
@@ -491,7 +496,7 @@ func (r *Runner) loadOrphansMode(rt *tui.Runtime) error {
 		r.onOrphansDone(rt, map[string]any{"rows": rowsToAny(mockOrphans)})
 		return nil
 	}
-	_, err := rt.StartTask("orphans_done", func(ctx context.Context) (map[string]any, error) {
+	_, err := rt.StartTaskNamed("orphans", "orphans_done", func(ctx context.Context) (map[string]any, error) {
 		rows, err := r.mgr.ListOrphans(ctx)
 		if err != nil {
 			return map[string]any{"rows": []any{}, "count": 0, "error": err.Error()}, nil
@@ -515,9 +520,10 @@ func (r *Runner) loadTestRows(rt *tui.Runtime) error {
 		{Repo: "aur", Name: "spotify", Ver: "1.2.48-1", Status: "-", Stats: "+950 15.3"},
 	}
 	_ = rt.Patch("table_panel", map[string]any{"title": " Packages (Test Simulation Mode) "})
-	_ = rt.Patch("pkg_table", map[string]any{"rows": rowsToAny(rows)})
+	tableRows := rowsToAny(rows)
+	_ = rt.Patch("pkg_table", map[string]any{"rows": tableRows})
 	setStatus(rt, "PAKU Test Mode. F2 to simulate install with progress bar", "TEST", cYellow)
-	r.syncSelectedPkg(rt, rowsToAny(rows))
+	r.syncSelectedPkg(rt, tableRows)
 	return nil
 }
 
@@ -527,11 +533,7 @@ func (r *Runner) onSearchInput(rt *tui.Runtime, payload any, submit bool) {
 		return
 	}
 	if q == "" {
-		rt.CancelTaskNamed("info")
-		rt.CancelTaskNamed("pkgbuild")
-		r.pkgURL = ""
 		r.resetListSelection(rt, "search", " Packages (Search) ", defaultInspectorText, "Ready", "READY", cGreen)
-		setBusy(rt, false)
 		return
 	}
 	if r.activeMode != "search" {
@@ -606,10 +608,11 @@ func (r *Runner) inspectPkg(rt *tui.Runtime, pkgName, status string, delay time.
 	if status == "" {
 		status = "-"
 	}
+	rt.CancelTaskNamed("pkgbuild")
+	r.pkgURL = ""
 	r.selectedPkg = pkgName
-	r.selectedStatus = status
+	r.setSelectedStatus(rt, status)
 	r.inspectMode = "info"
-	updateActionButtons(rt, status)
 	_ = rt.Patch("inspector_panel", map[string]any{"title": " " + pkgName + " (Info) "})
 	_ = rt.Patch("inspector_viewport", map[string]any{"text": "Loading details for " + pkgName + "...", "show_line_numbers": false})
 	setBusy(rt, true)
@@ -676,8 +679,14 @@ func (r *Runner) syncSelectedPkg(rt *tui.Runtime, rows []any) {
 		r.inspectPkg(rt, name, status, 0)
 		return
 	}
-	r.selectedStatus = status
-	updateActionButtons(rt, status)
+	r.setSelectedStatus(rt, status)
+}
+
+func (r *Runner) setSelectedStatus(rt *tui.Runtime, status string) {
+	if r.selectedStatus != status {
+		r.selectedStatus = status
+		updateActionButtons(rt, status)
+	}
 }
 
 func (r *Runner) toggleMark(rt *tui.Runtime) {
@@ -698,8 +707,10 @@ func (r *Runner) showInfo(rt *tui.Runtime) {
 	if r.selectedPkg == "" {
 		return
 	}
+	rt.CancelTaskNamed("pkgbuild")
 	r.inspectMode = "info"
 	_ = rt.Patch("inspector_panel", map[string]any{"title": " " + r.selectedPkg + " (Info) "})
+	_ = rt.Patch("inspector_viewport", map[string]any{"text": "Loading info...", "show_line_numbers": false})
 	setBusy(rt, true)
 	r.startFetchInfoTask(rt, r.selectedPkg, 0)
 }
@@ -710,17 +721,14 @@ func (r *Runner) togglePKGBUILD(rt *tui.Runtime) {
 		return
 	}
 	if r.inspectMode == "info" {
+		rt.CancelTaskNamed("info")
 		r.inspectMode = "pkgbuild"
 		_ = rt.Patch("inspector_panel", map[string]any{"title": " " + r.selectedPkg + " (PKGBUILD) "})
 		_ = rt.Patch("inspector_viewport", map[string]any{"text": "Fetching PKGBUILD via yay -Gp...", "show_line_numbers": true})
 		setBusy(rt, true)
 		r.startFetchPKGBUILDTask(rt, r.selectedPkg)
 	} else {
-		r.inspectMode = "info"
-		_ = rt.Patch("inspector_panel", map[string]any{"title": " " + r.selectedPkg + " (Info) "})
-		_ = rt.Patch("inspector_viewport", map[string]any{"text": "Loading info...", "show_line_numbers": false})
-		setBusy(rt, true)
-		r.startFetchInfoTask(rt, r.selectedPkg, 0)
+		r.showInfo(rt)
 	}
 }
 
@@ -738,10 +746,16 @@ func (r *Runner) openWebsite(rt *tui.Runtime) {
 		setStatus(rt, "No valid HTTP/HTTPS URL found for selected package", "WARN", cYellow)
 		return
 	}
-	if err := exec.Command("xdg-open", r.pkgURL).Start(); err != nil {
+	cmd := exec.Command("xdg-open", r.pkgURL)
+	if err := cmd.Start(); err != nil {
 		setStatus(rt, "Failed to open browser: "+err.Error(), "WARN", cYellow)
 		return
 	}
+	go func() {
+		if err := cmd.Wait(); err != nil {
+			log.Printf("xdg-open: %v", err)
+		}
+	}()
 	setStatus(rt, "Opened: "+r.pkgURL, "BROWSER", cCyan)
 }
 
@@ -941,10 +955,14 @@ func (r *Runner) onExecChunk(rt *tui.Runtime, payload any) {
 	if raw == "" {
 		return
 	}
-	r.execLog = trimLogTail(r.execLog+cleanTerminalChunk(raw), 65536)
+	chunk := cleanTerminalChunk(raw)
+	if chunk == "" {
+		return
+	}
+	r.execLog = trimLogTail(r.execLog+chunk, 65536)
 	_ = rt.Patch("exec_output_viewport", map[string]any{"text": r.execLog})
 
-	upd := r.tracker.processChunk(raw)
+	upd := r.tracker.processChunk(chunk)
 	if upd.progressChanged {
 		_ = rt.Patch("exec_progress", map[string]any{"percent": upd.percent})
 	}
@@ -1042,12 +1060,7 @@ func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
 	}
 	_ = rt.Patch("table_panel", map[string]any{"title": title})
 	if errMsg := payloadString(payload, "error", ""); errMsg != "" && !partial {
-		_ = rt.Patch("pkg_table", map[string]any{"rows": []any{}})
-		r.selectedPkg = ""
-		r.selectedStatus = "-"
-		updateActionButtons(rt, "-")
-		_ = rt.Patch("inspector_panel", map[string]any{"title": " Inspector "})
-		_ = rt.Patch("inspector_viewport", map[string]any{"text": "Search failed: " + errMsg, "show_line_numbers": false})
+		r.clearResults(rt, "Search failed: "+errMsg)
 		setStatus(rt, "Search failed: "+errMsg, "ERROR", cRed)
 		return
 	}
@@ -1062,12 +1075,7 @@ func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
 		return
 	}
 	if !partial {
-		_ = rt.Patch("pkg_table", map[string]any{"rows": []any{}})
-		r.selectedPkg = ""
-		r.selectedStatus = "-"
-		updateActionButtons(rt, "-")
-		_ = rt.Patch("inspector_panel", map[string]any{"title": " Inspector "})
-		_ = rt.Patch("inspector_viewport", map[string]any{"text": "No packages found for query.", "show_line_numbers": false})
+		r.clearResults(rt, "No packages found for query.")
 		setStatus(rt, "No packages found", "EMPTY", cMuted)
 	}
 }
@@ -1165,30 +1173,26 @@ func (r *Runner) onOrphansDone(rt *tui.Runtime, payload any) {
 }
 
 func (r *Runner) onInfoDone(rt *tui.Runtime, payload any) {
-	setBusy(rt, false)
 	name := payloadString(payload, "name", "")
-	if r.selectedPkg != "" && name != "" && name != r.selectedPkg {
+	if name == "" || name != r.selectedPkg || r.inspectMode != "info" {
 		return
 	}
+	setBusy(rt, false)
 	info := payloadString(payload, "info", "")
 	if info == "" {
 		return
 	}
 	_ = rt.Patch("inspector_viewport", map[string]any{"text": info, "show_line_numbers": false})
-	if urlStr := payloadString(payload, "url", ""); urlStr != "" {
-		r.pkgURL = urlStr
-	} else {
-		r.pkgURL = ""
-	}
+	r.pkgURL = payloadString(payload, "url", "")
 	setStatus(rt, "Details: "+name, "READY", cGreen)
 }
 
 func (r *Runner) onPKGBUILDDone(rt *tui.Runtime, payload any) {
-	setBusy(rt, false)
 	name := payloadString(payload, "name", "")
-	if r.selectedPkg != "" && name != "" && name != r.selectedPkg {
+	if name == "" || name != r.selectedPkg || r.inspectMode != "pkgbuild" {
 		return
 	}
+	setBusy(rt, false)
 	pkgbuild := payloadString(payload, "pkgbuild", "")
 	if pkgbuild == "" {
 		return
