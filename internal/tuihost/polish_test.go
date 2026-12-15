@@ -169,3 +169,22 @@ func TestInventoryRows(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSearchRestoresAURAfterRepoPreview(t *testing.T) {
+	r := NewRunner(Config{TestMode: true})
+	rt := newTestRuntime(t, r)
+	defer rt.Close()
+	rt.Layout(120, 30)
+	r.activeMode = "search"
+	r.restore = "example-bin"
+	repo := service.PackageRow{Name: "example", Repo: "extra"}
+	aur := service.PackageRow{Name: "example-bin", Repo: "aur"}
+	r.onSearchDone(rt, searchResults("", []service.PackageRow{repo}, true))
+	if r.restore != aur.Name {
+		t.Fatal("repo preview consumed saved selection")
+	}
+	r.onSearchDone(rt, searchResults("", []service.PackageRow{repo, aur}, false))
+	if r.selectedPkg != aur.Name {
+		t.Errorf("want %s got %s", aur.Name, r.selectedPkg)
+	}
+}

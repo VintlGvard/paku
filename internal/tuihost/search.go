@@ -140,6 +140,11 @@ func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
 		return
 	}
 	partial := payloadBool(payload, "partial", false)
+	// A repo-only preview can drop the selected AUR package and clamp
+	// the saved scroll offset. Wait for the full result on restoration.
+	if partial && (r.restore != "" || r.pin && r.selectedPkg != "") {
+		return
+	}
 	if !partial {
 		r.searchID++ // Ignore a queued repository preview after the final response.
 		setBusy(rt, false)
