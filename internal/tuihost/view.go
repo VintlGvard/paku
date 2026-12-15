@@ -120,6 +120,7 @@ func buildMainRow() *tui.Node {
 		tui.Panel(" Packages (Search) ",
 			tui.Table(tableColumns(), nil).
 				SetID("pkg_table").
+				EmptyText("").
 				Grow(1).
 				Prop("spatial_nav", true).
 				NavUp("search_box").

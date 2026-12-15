@@ -449,7 +449,8 @@ func (r *Runner) loadUpdatesMode(rt *tui.Runtime) error {
 			{Repo: "aur", Name: "hyprland-git", Ver: "0.45.0.r20-1 -> 0.45.0.r25-1", Status: "pending", Stats: "+820 22.5"},
 			{Repo: "aur", Name: "waybar-hyprland-git", Ver: "0.10.4.r15-1 -> 0.10.5-1", Status: "pending", Stats: "+410 12.1"},
 		}
-		return rt.Action("updates_done", map[string]any{"rows": rowsToAny(mockUpdates), "count": len(mockUpdates)})
+		r.onUpdatesDone(rt, map[string]any{"rows": rowsToAny(mockUpdates)})
+		return nil
 	}
 	_, err := rt.StartTask("updates_done", func(ctx context.Context) (map[string]any, error) {
 		rows, err := r.mgr.ListUpdates(ctx)
@@ -470,7 +471,8 @@ func (r *Runner) loadInstalledMode(rt *tui.Runtime) error {
 			{Repo: "extra", Name: "alacritty", Ver: "0.13.2-1", Status: "installed", Stats: "-"},
 			{Repo: "aur", Name: "yay", Ver: "12.4.2-1", Status: "installed", Stats: "+3200 89.0"},
 		}
-		return rt.Action("installed_done", map[string]any{"rows": rowsToAny(mockInstalled), "count": len(mockInstalled)})
+		r.onInstalledDone(rt, map[string]any{"rows": rowsToAny(mockInstalled)})
+		return nil
 	}
 	_, err := rt.StartTask("installed_done", func(ctx context.Context) (map[string]any, error) {
 		rows, err := r.mgr.ListInstalled(ctx)
@@ -488,7 +490,8 @@ func (r *Runner) loadOrphansMode(rt *tui.Runtime) error {
 		mockOrphans := []service.PackageRow{
 			{Repo: "orphan", Name: "libunwind", Ver: "1.8.1-1", Status: "unneeded", Stats: "-"},
 		}
-		return rt.Action("orphans_done", map[string]any{"rows": rowsToAny(mockOrphans), "count": len(mockOrphans)})
+		r.onOrphansDone(rt, map[string]any{"rows": rowsToAny(mockOrphans)})
+		return nil
 	}
 	_, err := rt.StartTask("orphans_done", func(ctx context.Context) (map[string]any, error) {
 		rows, err := r.mgr.ListOrphans(ctx)
@@ -556,7 +559,7 @@ func (r *Runner) onSearchSubmit(rt *tui.Runtime, payload any) {
 func (r *Runner) startSearchTask(rt *tui.Runtime, query string, immediate bool) {
 	rt.CancelTaskNamed("search")
 	if query == "" {
-		_ = rt.Action("search_done", map[string]any{"rows": []any{}, "count": 0})
+		r.onSearchDone(rt, map[string]any{"rows": []any{}})
 		return
 	}
 	delay := 150 * time.Millisecond
@@ -621,7 +624,7 @@ func (r *Runner) startFetchInfoTask(rt *tui.Runtime, name string, delay time.Dur
 			"Repository      : extra\nName            : %s\nVersion         : 1.0.0-1\nDescription     : High performance package in PAKU simulation\nArchitecture    : x86_64\nURL             : https://archlinux.org\nLicenses        : Apache-2.0\nDepends On      : glibc gcc-libs\nDownload Size   : 14.20 MiB\nInstalled Size  : 42.10 MiB\nPackager        : Arch Linux Packager\nBuild Date      : Fri 31 Oct 2026\nValidated By    : MD5 Sum  SHA-256 Sum  Signature\n",
 			name,
 		)
-		_ = rt.Action("info_done", map[string]any{"name": name, "info": info, "url": "https://archlinux.org"})
+		r.onInfoDone(rt, map[string]any{"name": name, "info": info, "url": "https://archlinux.org"})
 		return
 	}
 	_, _ = rt.StartTaskDebounced("info", delay, "info_done", func(ctx context.Context) (map[string]any, error) {
@@ -642,7 +645,7 @@ func (r *Runner) startFetchPKGBUILDTask(rt *tui.Runtime, name string) {
 			"# Maintainer: Arch User <user@archlinux.org>\npkgname=%s\npkgver=1.0.0\npkgrel=1\npkgdesc=\"Package %s in PAKU simulation\"\narch=('x86_64')\nurl=\"https://archlinux.org\"\nlicense=('MIT')\ndepends=('glibc')\nmakedepends=('cargo')\nsource=(\"$pkgname-$pkgver.tar.gz\")\nsha256sums=('SKIP')\n\nbuild() {\n  cd \"$pkgname-$pkgver\"\n}\n\npackage() {\n  install -Dm755 \"$pkgname\" \"$pkgdir/usr/bin/$pkgname\"\n}\n",
 			name, name,
 		)
-		_ = rt.Action("pkgbuild_done", map[string]any{"name": name, "pkgbuild": pkgbuild})
+		r.onPKGBUILDDone(rt, map[string]any{"name": name, "pkgbuild": pkgbuild})
 		return
 	}
 	_, _ = rt.StartTaskNamed("pkgbuild", "pkgbuild_done", func(ctx context.Context) (map[string]any, error) {

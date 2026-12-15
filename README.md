@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Arch Linux](https://img.shields.io/badge/Arch%20Linux-pacman%20%7C%20AUR-1793d1.svg?logo=arch-linux&logoColor=white)](https://archlinux.org)
-[![Powered by: LugoTUI](https://img.shields.io/badge/UI%20Engine-LugoTUI%20v0.2.2-89b4fa.svg)](https://github.com/VintlGvard/LugoTUI)
+[![Powered by: LugoTUI](https://img.shields.io/badge/UI%20Engine-LugoTUI%20v0.5.0-89b4fa.svg)](https://github.com/VintlGvard/LugoTUI)
 
 **Blazing-fast Terminal UI and smart CLI proxy for Arch Linux pacman & yay powered by LugoTUI.**
 

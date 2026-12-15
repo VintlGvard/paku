@@ -36,6 +36,27 @@ func newTestRuntime(t *testing.T, r *Runner) *tui.Runtime {
 	return rt
 }
 
+func TestDemoTabsAndInspector(t *testing.T) {
+	rt := newTestRuntime(t, NewRunner(Config{TestMode: true}))
+	defer rt.Close()
+
+	for _, step := range []struct{ action, want string }{
+		{"mode_updates", "neovim"},
+		{"mode_installed", "neovim"},
+		{"mode_orphans", "libunwind"},
+		{"toggle_pkgbuild", "pkgname=libunwind"},
+		{"toggle_pkgbuild", "Name            : libunwind"},
+	} {
+		if err := rt.Action(step.action, nil); err != nil {
+			t.Fatalf("%s: %v", step.action, err)
+		}
+		text, _ := rt.Node("inspector_viewport").Props["text"].(string)
+		if !strings.Contains(text, step.want) || !isNodeHidden(rt, "busy_spinner") {
+			t.Fatalf("%s: expected completed preview of %q, got %q", step.action, step.want, text)
+		}
+	}
+}
+
 func TestPureGoViewLayoutAndFocus(t *testing.T) {
 	r := NewRunner(Config{TestMode: true})
 	rt := newTestRuntime(t, r)
