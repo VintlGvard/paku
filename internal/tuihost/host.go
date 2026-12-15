@@ -136,9 +136,7 @@ func (r *Runner) onReady(rt *tui.Runtime) {
 		r.cfg.InitialQuery = ""
 		if q != "" {
 			_ = rt.Set("search_query", q)
-			setBusy(rt, true)
-			setStatus(rt, "Searching: "+q, "SEARCHING", cCyan)
-			r.startSearchTask(rt, q, true)
+			r.startSearchTask(rt, q, 0)
 		}
 	}
 }
@@ -172,11 +170,11 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 			return nil
 		},
 		"on_search_change": func(rt *tui.Runtime, payload any) error {
-			r.onSearchChange(rt, payload)
+			r.onSearchInput(rt, payload, false)
 			return nil
 		},
 		"on_search_submit": func(rt *tui.Runtime, payload any) error {
-			r.onSearchSubmit(rt, payload)
+			r.onSearchInput(rt, payload, true)
 			return nil
 		},
 		"on_pkg_select": func(rt *tui.Runtime, payload any) error {
@@ -519,54 +517,46 @@ func (r *Runner) loadTestRows(rt *tui.Runtime) error {
 	_ = rt.Patch("table_panel", map[string]any{"title": " Packages (Test Simulation Mode) "})
 	_ = rt.Patch("pkg_table", map[string]any{"rows": rowsToAny(rows)})
 	setStatus(rt, "PAKU Test Mode. F2 to simulate install with progress bar", "TEST", cYellow)
-	r.selectFirstPkg(rt, rowsToAny(rows))
+	r.syncSelectedPkg(rt, rowsToAny(rows))
 	return nil
 }
 
-func (r *Runner) onSearchChange(rt *tui.Runtime, payload any) {
-	q := payloadString(payload, "value", rt.String("search_query"))
-	q = strings.TrimSpace(q)
-	if len(q) >= 3 {
-		setBusy(rt, true)
-		setStatus(rt, "Searching: "+q, "SEARCHING", cCyan)
-		r.startSearchTask(rt, q, false)
-	} else if q == "" {
-		rt.CancelTaskNamed("search")
-		setBusy(rt, false)
-		setStatus(rt, "Ready", "READY", cGreen)
-		_ = rt.Patch("pkg_table", map[string]any{"rows": []any{}})
-		r.selectedPkg = ""
-		r.selectedStatus = "-"
-		updateActionButtons(rt, "-")
-		_ = rt.Patch("table_panel", map[string]any{"title": " Packages (Search) "})
-	} else {
-		rt.CancelTaskNamed("search")
-		setBusy(rt, false)
-	}
-}
-
-func (r *Runner) onSearchSubmit(rt *tui.Runtime, payload any) {
+func (r *Runner) onSearchInput(rt *tui.Runtime, payload any, submit bool) {
 	q := strings.TrimSpace(payloadString(payload, "value", rt.String("search_query")))
-	if q == "" {
+	if submit && q == "" {
 		return
 	}
-	setBusy(rt, true)
-	setStatus(rt, "Searching: "+q, "SEARCHING", cCyan)
-	r.startSearchTask(rt, q, true)
-	_ = rt.SetFocus("pkg_table")
+	length := utf8.RuneCountInString(q)
+	if !submit && length < 2 {
+		rt.CancelTaskNamed("info")
+		rt.CancelTaskNamed("pkgbuild")
+		r.pkgURL = ""
+		r.resetListSelection(rt, "search", " Packages (Search) ", defaultInspectorText, "Ready", "READY", cGreen)
+		setBusy(rt, false)
+		if length == 1 {
+			setStatus(rt, "Type more or press Enter", "SEARCH", cCyan)
+		}
+		return
+	}
+	if r.activeMode != "search" {
+		r.switchToSearch(rt)
+	}
+	if submit {
+		r.startSearchTask(rt, q, 0)
+		_ = rt.SetFocus("pkg_table")
+		return
+	}
+	delay := 250 * time.Millisecond
+	if length == 2 {
+		delay = 350 * time.Millisecond
+	}
+	r.startSearchTask(rt, q, delay)
 }
 
-func (r *Runner) startSearchTask(rt *tui.Runtime, query string, immediate bool) {
-	rt.CancelTaskNamed("search")
-	if query == "" {
-		r.onSearchDone(rt, map[string]any{"rows": []any{}})
-		return
-	}
-	delay := 150 * time.Millisecond
-	if immediate {
-		delay = 0
-	}
-	_, _ = rt.StartTaskDebounced("search", delay, "search_done", func(ctx context.Context) (map[string]any, error) {
+func (r *Runner) startSearchTask(rt *tui.Runtime, query string, delay time.Duration) {
+	setBusy(rt, true)
+	setStatus(rt, "Searching: "+query, "SEARCHING", cCyan)
+	_, err := rt.StartTaskDebounced("search", delay, "search_done", func(ctx context.Context) (map[string]any, error) {
 		rows, err := r.mgr.Search(ctx, query, func(repoRows []service.PackageRow) {
 			if ctx.Err() != nil {
 				return
@@ -583,6 +573,9 @@ func (r *Runner) startSearchTask(rt *tui.Runtime, query string, immediate bool) 
 		}
 		return map[string]any{"rows": rowsToAny(rows), "count": len(rows), "query": query, "partial": false}, nil
 	})
+	if err != nil {
+		r.onSearchDone(rt, map[string]any{"query": query, "error": err.Error()})
+	}
 }
 
 func (r *Runner) onPkgEvent(rt *tui.Runtime, payload any, delay time.Duration) {
@@ -657,34 +650,25 @@ func (r *Runner) startFetchPKGBUILDTask(rt *tui.Runtime, name string) {
 	})
 }
 
-func (r *Runner) selectFirstPkg(rt *tui.Runtime, rows []any) {
-	var targetName, targetStatus string
-	for _, raw := range rows {
-		_, name, _, status, ok := extractRow(raw)
-		if !ok {
-			continue
-		}
-		if r.selectedPkg != "" && name == r.selectedPkg {
-			targetName, targetStatus = name, status
-			break
-		}
-		if targetName == "" {
-			targetName, targetStatus = name, status
-		}
+func (r *Runner) syncSelectedPkg(rt *tui.Runtime, rows []any) {
+	if len(rows) == 0 {
+		return
 	}
-
-	if targetName != "" {
-		if r.forceInspect || r.selectedPkg == "" || r.selectedPkg != targetName {
-			r.forceInspect = false
-			r.inspectPkg(rt, targetName, targetStatus, 0)
-		} else {
-			r.selectedStatus = targetStatus
-			updateActionButtons(rt, targetStatus)
-		}
-	} else {
-		r.forceInspect = false
+	index := max(0, min(rt.State("pkg_table").Selected, len(rows)-1))
+	_, name, _, status, ok := extractRow(rows[index])
+	if !ok {
+		r.selectedPkg = ""
+		r.selectedStatus = "-"
 		updateActionButtons(rt, "-")
+		return
 	}
+	if r.forceInspect || r.selectedPkg != name {
+		r.forceInspect = false
+		r.inspectPkg(rt, name, status, 0)
+		return
+	}
+	r.selectedStatus = status
+	updateActionButtons(rt, status)
 }
 
 func (r *Runner) toggleMark(rt *tui.Runtime) {
@@ -1002,7 +986,7 @@ func (r *Runner) onExecDone(rt *tui.Runtime, payload any) {
 		_ = r.loadOrphansMode(rt)
 	default:
 		if q := strings.TrimSpace(rt.String("search_query")); q != "" {
-			r.startSearchTask(rt, q, true)
+			r.startSearchTask(rt, q, 0)
 		}
 	}
 }
@@ -1032,12 +1016,13 @@ func (r *Runner) toggleHelp(rt *tui.Runtime) {
 }
 
 func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
+	query := payloadString(payload, "query", "")
+	if r.activeMode != "search" || (query != "" && !strings.EqualFold(query, strings.TrimSpace(rt.String("search_query")))) {
+		return
+	}
 	partial := payloadBool(payload, "partial", false)
 	if !partial {
 		setBusy(rt, false)
-	}
-	if r.activeMode != "search" {
-		return
 	}
 	if errMsg := payloadString(payload, "error", ""); errMsg != "" && !partial {
 		_ = rt.Patch("pkg_table", map[string]any{"rows": []any{}})
@@ -1049,19 +1034,13 @@ func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
 		setStatus(rt, "Search failed: "+errMsg, "ERROR", cRed)
 		return
 	}
-	if q := payloadString(payload, "query", ""); q != "" {
-		curQ := strings.TrimSpace(rt.String("search_query"))
-		if !strings.EqualFold(q, curQ) {
-			return
-		}
-	}
 	rows, _ := payloadSlice(payload, "rows")
 	count := len(rows)
 	if count > 0 {
 		_ = rt.Patch("pkg_table", map[string]any{"rows": rows})
-		r.selectFirstPkg(rt, rows)
+		r.syncSelectedPkg(rt, rows)
 		if partial {
-			setStatus(rt, fmt.Sprintf("Found %d repo packages (searching AUR...)", count), "SEARCHING", cCyan)
+			setStatus(rt, fmt.Sprintf("%d repo · searching AUR", count), "SEARCHING", cCyan)
 		} else {
 			setStatus(rt, fmt.Sprintf("Found %d packages", count), "DONE", cGreen)
 		}
@@ -1079,10 +1058,10 @@ func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
 }
 
 func (r *Runner) onUpdatesDone(rt *tui.Runtime, payload any) {
-	setBusy(rt, false)
 	if r.activeMode != "updates" {
 		return
 	}
+	setBusy(rt, false)
 	if errMsg := payloadString(payload, "error", ""); errMsg != "" {
 		setStatus(rt, "Failed to load updates: "+errMsg, "ERROR", cRed)
 		return
@@ -1094,8 +1073,8 @@ func (r *Runner) onUpdatesDone(rt *tui.Runtime, payload any) {
 	}
 	_ = rt.Patch("pkg_table", map[string]any{"rows": rows})
 	if len(rows) > 0 {
-		r.selectFirstPkg(rt, rows)
-		setStatus(rt, fmt.Sprintf("%d updates pending (Press 'u' to upgrade all)", len(rows)), "UPDATES", cYellow)
+		r.syncSelectedPkg(rt, rows)
+		setStatus(rt, fmt.Sprintf("%d updates pending", len(rows)), "UPDATES", cYellow)
 		if isAllModalsHidden(rt) {
 			_ = rt.SetFocus("pkg_table")
 		}
@@ -1110,10 +1089,10 @@ func (r *Runner) onUpdatesDone(rt *tui.Runtime, payload any) {
 }
 
 func (r *Runner) onInstalledDone(rt *tui.Runtime, payload any) {
-	setBusy(rt, false)
 	if r.activeMode != "installed" {
 		return
 	}
+	setBusy(rt, false)
 	if errMsg := payloadString(payload, "error", ""); errMsg != "" {
 		setStatus(rt, "Failed to load installed: "+errMsg, "ERROR", cRed)
 		return
@@ -1124,7 +1103,7 @@ func (r *Runner) onInstalledDone(rt *tui.Runtime, payload any) {
 	}
 	_ = rt.Patch("pkg_table", map[string]any{"rows": rows})
 	if len(rows) > 0 {
-		r.selectFirstPkg(rt, rows)
+		r.syncSelectedPkg(rt, rows)
 	} else {
 		r.selectedPkg = ""
 		r.selectedStatus = "-"
@@ -1134,10 +1113,10 @@ func (r *Runner) onInstalledDone(rt *tui.Runtime, payload any) {
 }
 
 func (r *Runner) onOrphansDone(rt *tui.Runtime, payload any) {
-	setBusy(rt, false)
 	if r.activeMode != "orphans" {
 		return
 	}
+	setBusy(rt, false)
 	if errMsg := payloadString(payload, "error", ""); errMsg != "" {
 		setStatus(rt, "Failed to load orphans: "+errMsg, "ERROR", cRed)
 		return
@@ -1148,7 +1127,7 @@ func (r *Runner) onOrphansDone(rt *tui.Runtime, payload any) {
 	}
 	_ = rt.Patch("pkg_table", map[string]any{"rows": rows})
 	if len(rows) > 0 {
-		r.selectFirstPkg(rt, rows)
+		r.syncSelectedPkg(rt, rows)
 		setStatus(rt, fmt.Sprintf("%d orphan packages found", len(rows)), "ORPHANS", cRed)
 		return
 	}

@@ -83,7 +83,8 @@ paku/
 | Key | Action |
 |---|---|
 | `/` or `Ctrl+F` | Focus search bar |
-| `Enter` | Perform search immediately or inspect selected package |
+| Type 2+ characters | Search automatically after a short pause, keeping focus in the search bar |
+| `Enter` | Search immediately (even for one character) and focus results, or inspect the selected package |
 | `Up` / `Down` / `j` / `k` | Navigate package list (triggers debounced card preview) |
 | `Mouse Wheel` | Scroll package list with instant live details preview |
 | `1` | Switch to **Search** tab |

@@ -72,27 +72,32 @@ func buildHeaderRow() *tui.Node {
 func buildTabRow() *tui.Node {
 	return tui.Row(
 		tui.Button(" 1 Search ", "mode_search").
+			Filled().
 			SetID("tab_search").
 			Nav("", "search_box", "", "tab_updates").
 			Color(cSurface, cPrimary).
 			Bold(true).
 			Height(1),
 		tui.Button(" 2 Updates ", "mode_updates").
+			Filled().
 			SetID("tab_updates").
 			Nav("", "search_box", "tab_search", "tab_installed").
 			Color(cFg, cSurface1).
 			Height(1),
 		tui.Button(" 3 Installed ", "mode_installed").
+			Filled().
 			SetID("tab_installed").
 			Nav("", "search_box", "tab_updates", "tab_orphans").
 			Color(cFg, cSurface1).
 			Height(1),
 		tui.Button(" 4 Orphans ", "mode_orphans").
+			Filled().
 			SetID("tab_orphans").
 			Nav("", "search_box", "tab_installed", "btn_help_toggle").
 			Color(cFg, cSurface1).
 			Height(1),
 		tui.Button(" ? Help ", "toggle_help").
+			Filled().
 			SetID("btn_help_toggle").
 			Nav("", "search_box", "tab_orphans", "").
 			Color(cMuted, cSurface1).
@@ -103,7 +108,7 @@ func buildTabRow() *tui.Node {
 func buildSearchRow() *tui.Node {
 	return tui.Row(
 		tui.Text(" 󰍉 ").FG(cCyan),
-		tui.Input("search_query", "Search packages (type name or Ctrl+F to focus)...").
+		tui.Input("search_query", "Type 2+ characters to search packages...").
 			SetID("search_box").
 			Grow(1).
 			Color(cFg, cSurface).
@@ -112,6 +117,7 @@ func buildSearchRow() *tui.Node {
 			NavDown("pkg_table").
 			OnSubmit("on_search_submit").
 			OnChange("on_search_change"),
+		tui.Text("Enter: search now").FG(cCyan).Shrink(0),
 	).Height(1).Shrink(0).Gap(1)
 }
 
@@ -144,14 +150,14 @@ func buildMainRow() *tui.Node {
 		tui.Panel(" Package Details ",
 			tui.Column(
 				tui.Row(
-					tui.Button("Install (F2)", "open_confirm_install").
+					tui.Button("F2 Install", "open_confirm_install").Filled().
 						SetID("btn_install").
 						NavLeft("pkg_table").
 						NavDown("btn_info").
 						Color(cSurface, cGreen).
 						Bold(true).
 						Height(1),
-					tui.Button("Upgrade (F2)", "open_confirm_upgrade_pkg").
+					tui.Button("F2 Upgrade", "open_confirm_upgrade_pkg").Filled().
 						SetID("btn_upgrade_pkg").
 						NavLeft("pkg_table").
 						NavDown("btn_info").
@@ -159,7 +165,7 @@ func buildMainRow() *tui.Node {
 						Bold(true).
 						Height(1).
 						Hidden(true),
-					tui.Button("Remove (F3)", "open_confirm_remove").
+					tui.Button("F3 Remove", "open_confirm_remove").Filled().
 						SetID("btn_remove").
 						NavLeft("pkg_table").
 						NavDown("btn_pkgbuild").
@@ -169,17 +175,17 @@ func buildMainRow() *tui.Node {
 						Hidden(true),
 				).Height(1).Shrink(0).Gap(1),
 				tui.Row(
-					tui.Button("Info (F5)", "show_info").
+					tui.Button("F5 Info", "show_info").Plain().
 						SetID("btn_info").
 						Nav("btn_install", "inspector_viewport", "pkg_table", "btn_pkgbuild").
 						Color(cCyan, cSurface1).
 						Height(1),
-					tui.Button("PKGBUILD (F6)", "toggle_pkgbuild").
+					tui.Button("F6 PKGBUILD", "toggle_pkgbuild").Plain().
 						SetID("btn_pkgbuild").
 						Nav("btn_remove", "inspector_viewport", "btn_info", "btn_web").
 						Color(cCyan, cSurface1).
 						Height(1),
-					tui.Button("Web (F7)", "open_website").
+					tui.Button("F7 Web", "open_website").Plain().
 						SetID("btn_web").
 						Nav("btn_remove", "inspector_viewport", "btn_pkgbuild", "").
 						Color(cFg, cSurface1).
@@ -204,18 +210,13 @@ func buildFooterRow() *tui.Node {
 		tui.Text("").
 			SetID("help_bar").
 			Prop("spans", []any{
-				span("Enter", cPrimary, true), span(" Inspect · ", cMuted, false),
-				span("Space", cYellow, true), span(" Mark · ", cMuted, false),
-				span("F2", cGreen, true), span(" Install · ", cMuted, false),
-				span("F3", cRed, true), span(" Remove · ", cMuted, false),
-				span("F4", cYellow, true), span(" Upgrade · ", cMuted, false),
-				span("F6", cCyan, true), span(" PKGBUILD · ", cMuted, false),
-				span("Ctrl+F", cPrimary, true), span(" Search · ", cMuted, false),
-				span("?", cYellow, true), span(" Help · ", cMuted, false),
-				span("Ctrl+Q", cRed, true), span(" Quit", cMuted, false),
-			}),
-		tui.Text("Ready").SetID("status_msg").FG(cMuted),
-	).Height(1).Shrink(0).Justify("space-between")
+				span("Ctrl+F", cPrimary, true), span(" Search  ", cFg, false),
+				span("Space", cYellow, true), span(" Mark  ", cFg, false),
+				span("F4", cYellow, true), span(" Upgrade  ", cFg, false),
+				span("Ctrl+Q", cRed, true), span(" Quit", cFg, false),
+			}).Shrink(0),
+		tui.Text("Ready").SetID("status_msg").FG(cCyan),
+	).Height(1).Shrink(0).Gap(2).Justify("space-between")
 }
 
 func buildConfirmModal() *tui.Node {

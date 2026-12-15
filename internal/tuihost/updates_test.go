@@ -307,6 +307,72 @@ func TestUTF8TailAndMultiLineProgress(t *testing.T) {
 	}
 }
 
+func TestLiveSearchFromUpdates(t *testing.T) {
+	r := NewRunner(Config{TestMode: true})
+	rt := newTestRuntime(t, r)
+	defer rt.Close()
+	for _, action := range []string{"mode_updates", "focus_search"} {
+		if err := rt.Action(action, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, ch := range "rg" {
+		if err := rt.Key(tcell.NewEventKey(tcell.KeyRune, ch, tcell.ModNone)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r.activeMode != "search" || rt.Focus() != "search_box" || rt.TaskResults() == nil || isNodeHidden(rt, "busy_spinner") {
+		t.Fatal("typing two characters should start a search without leaving the input")
+	}
+	if err := rt.Key(tcell.NewEventKey(tcell.KeyBackspace2, 0, tcell.ModNone)); err != nil {
+		t.Fatal(err)
+	}
+	if !isNodeHidden(rt, "busy_spinner") || r.selectedPkg != "" {
+		t.Fatal("shortening the query should cancel the search and clear the previous selection")
+	}
+}
+
+func TestLiveResultsFollowHighlightedRow(t *testing.T) {
+	r := NewRunner(Config{TestMode: true})
+	rt := newTestRuntime(t, r)
+	defer rt.Close()
+	rt.Layout(80, 24)
+	if err := rt.SetFocus("pkg_table"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Key(tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone)); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Set("search_query", "vim"); err != nil {
+		t.Fatal(err)
+	}
+	rows := []service.PackageRow{{Name: "vim"}, {Name: "neovim"}}
+	if err := rt.Action("search_done", map[string]any{"query": "vim", "rows": rowsToAny(rows)}); err != nil {
+		t.Fatal(err)
+	}
+	rt.Layout(80, 24)
+	want := rows[rt.State("pkg_table").Selected].Name
+	if r.selectedPkg != want {
+		t.Fatalf("highlighted %q but the action targets %q", want, r.selectedPkg)
+	}
+}
+
+func TestLateSearchErrorKeepsCurrentResults(t *testing.T) {
+	r := NewRunner(Config{TestMode: true})
+	rt := newTestRuntime(t, r)
+	defer rt.Close()
+	if err := rt.Set("search_query", "neo"); err != nil {
+		t.Fatal(err)
+	}
+	setBusy(rt, true)
+	if err := rt.Action("search_done", map[string]any{"query": "rg", "error": "timeout"}); err != nil {
+		t.Fatal(err)
+	}
+	if r.selectedPkg != "neovim" || isNodeHidden(rt, "busy_spinner") {
+		t.Fatal("an old failure must not clear current results or stop a newer search")
+	}
+}
+
 func TestStaleSearchAndConcurrentGuard(t *testing.T) {
 	r := NewRunner(Config{TestMode: true})
 	rt := newTestRuntime(t, r)

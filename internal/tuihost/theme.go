@@ -21,17 +21,16 @@ const (
 const (
 	appVersion = "v1.1.0"
 
-	defaultInspectorText = "Select a package in table to inspect info or PKGBUILD.\n\n" +
-		"Shortcuts:\n" +
-		"  Space:   Mark package for batch operations\n" +
-		"  i / F2:  Install selected / marked\n" +
-		"  r / F3:  Remove selected / marked\n" +
-		"  u / F4:  Full system upgrade\n" +
-		"  Arrows:  Full 2D navigation"
+	defaultInspectorText = "Select a package to preview\nits details here.\n\n" +
+		"↑ ↓    Browse packages\n" +
+		"Space  Mark for batch\n" +
+		"F6     View PKGBUILD"
 
 	helpCheatsheetText = `=== PAKU HOTKEYS ===
 
 Navigation & Views:
+  Type 2+ characters to search automatically.
+  Enter:        Search now and focus results
   1 / F1:       Switch to Search View
   2:            Switch to Updates View (yay -Qu)
   3:            Switch to Installed View (pacman -Q)
@@ -40,7 +39,7 @@ Navigation & Views:
   Escape:       Unfocus search / Close active modal
 
 Package Actions:
-  Enter:        Inspect selected package (Info)
+  Enter in list: Inspect selected package (Info)
   Space:        Toggle package mark (multi-select)
   F2:           Install selected or all marked packages
   F3:           Remove selected or all marked packages
@@ -77,7 +76,7 @@ func span(text, fg string, bold bool) map[string]any {
 
 func tableColumns() []tui.TableColumn {
 	return []tui.TableColumn{
-		{Title: "Repo", Width: 10},
+		{Title: "Repo", Width: 8},
 		{Title: "Package Name", Width: 24},
 		{Title: "Version", Width: 18},
 		{Title: "Status", Width: 12},
