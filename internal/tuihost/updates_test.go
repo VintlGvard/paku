@@ -1,6 +1,8 @@
 package tuihost
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -151,6 +153,16 @@ func TestKeybindingsF4F5AndModals(t *testing.T) {
 }
 
 func TestUpdatesFlow(t *testing.T) {
+	bin := t.TempDir()
+	for name, script := range map[string]string{
+		"yay":    "echo ' -> status 429: Rate limit reached' >&2\nexit 1",
+		"pacman": "[ \"$1\" = -Qu ] || exit 1\necho 'bash 5.3-1 -> 5.3-2'",
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
 	r := NewRunner(Config{TestMode: false})
 	rt := newTestRuntime(t, r)
 	defer rt.Close()
@@ -173,7 +185,15 @@ func TestUpdatesFlow(t *testing.T) {
 		t.Fatal("pkg_table node not found")
 	}
 	rows, _ := tableNode.Props["rows"].([]any)
-	t.Logf("pkg_table has %d rows", len(rows))
+	if len(rows) != 1 || r.selectedPkg != "bash" {
+		t.Fatalf("expected repository updates despite AUR rate limit, got %v", rows)
+	}
+	if repo, _, _, _, _ := extractRow(rows[0]); repo != "repo" {
+		t.Fatalf("pacman update labeled %q", repo)
+	}
+	if !strings.Contains(cellText(rt.Node("table_panel").Props["title"]), "AUR unavailable") {
+		t.Fatal("expected a visible warning about partial results")
+	}
 }
 
 func TestFilterInputDuringExec(t *testing.T) {
@@ -327,8 +347,36 @@ func TestLiveSearchFromUpdates(t *testing.T) {
 	if err := rt.Key(tcell.NewEventKey(tcell.KeyBackspace2, 0, tcell.ModNone)); err != nil {
 		t.Fatal(err)
 	}
+	if isNodeHidden(rt, "busy_spinner") {
+		t.Fatal("a single character should still trigger live search")
+	}
+	if err := rt.Key(tcell.NewEventKey(tcell.KeyBackspace2, 0, tcell.ModNone)); err != nil {
+		t.Fatal(err)
+	}
 	if !isNodeHidden(rt, "busy_spinner") || r.selectedPkg != "" {
-		t.Fatal("shortening the query should cancel the search and clear the previous selection")
+		t.Fatal("clearing the query should cancel the search and clear the previous selection")
+	}
+}
+
+func TestBroadSearchPreview(t *testing.T) {
+	rt := newTestRuntime(t, NewRunner(Config{TestMode: true}))
+	defer rt.Close()
+	if err := rt.Set("search_query", "a"); err != nil {
+		t.Fatal(err)
+	}
+	matches := make([]service.PackageRow, 24000)
+	for i := range matches {
+		matches[i] = service.PackageRow{Repo: "extra", Name: "example-package", Ver: "2026.1.0-1", Status: "-"}
+	}
+	for _, partial := range []bool{true, false} {
+		if err := rt.Action("search_done", searchResults("a", matches, partial)); err != nil {
+			t.Fatal(err)
+		}
+		rows, _ := rt.Node("pkg_table").Props["rows"].([]any)
+		title := cellText(rt.Node("table_panel").Props["title"])
+		if len(rows) == 0 || !strings.Contains(title, "of 24000") {
+			t.Fatalf("expected a preview with the full match count, got %d rows and %q", len(rows), title)
+		}
 	}
 }
 

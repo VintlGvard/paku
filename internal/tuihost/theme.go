@@ -29,10 +29,10 @@ const (
 	helpCheatsheetText = `=== PAKU HOTKEYS ===
 
 Navigation & Views:
-  Type 2+ characters to search automatically.
+  Start typing to search automatically.
   Enter:        Search now and focus results
   1 / F1:       Switch to Search View
-  2:            Switch to Updates View (yay -Qu)
+  2:            Check for updates
   3:            Switch to Installed View (pacman -Q)
   4:            Switch to Orphans View (pacman -Qtdq)
   Ctrl+F / /:   Focus Search Input

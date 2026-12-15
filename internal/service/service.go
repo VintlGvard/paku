@@ -251,12 +251,9 @@ func toRows(items []pacman.PackageItem) []PackageRow {
 	return rows
 }
 
-func (m *Manager) ListUpdates(ctx context.Context) ([]PackageRow, error) {
-	items, err := pacman.ListUpdates(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return toRows(items), nil
+func (m *Manager) ListUpdates(ctx context.Context) ([]PackageRow, bool, error) {
+	items, repoOnly, err := pacman.ListUpdates(ctx)
+	return toRows(items), repoOnly, err
 }
 
 func (m *Manager) ListInstalled(ctx context.Context) ([]PackageRow, error) {

@@ -439,7 +439,7 @@ func (r *Runner) resetListSelection(rt *tui.Runtime, activeTab, panelTitle, view
 }
 
 func (r *Runner) loadUpdatesMode(rt *tui.Runtime) error {
-	r.resetListSelection(rt, "updates", " Pending Updates (yay -Qu) ", "Checking for updates via yay -Qu...\nPlease wait...", "Checking for updates (yay -Qu)...", "CHECKING", cYellow)
+	r.resetListSelection(rt, "updates", " Pending Updates ", "Checking for updates...\nPlease wait...", "Checking for updates...", "CHECKING", cYellow)
 	if r.cfg.TestMode {
 		mockUpdates := []service.PackageRow{
 			{Repo: "extra", Name: "neovim", Ver: "0.10.2-1 -> 0.10.3-1", Status: "pending", Stats: "-"},
@@ -450,12 +450,12 @@ func (r *Runner) loadUpdatesMode(rt *tui.Runtime) error {
 		r.onUpdatesDone(rt, map[string]any{"rows": rowsToAny(mockUpdates)})
 		return nil
 	}
-	_, err := rt.StartTask("updates_done", func(ctx context.Context) (map[string]any, error) {
-		rows, err := r.mgr.ListUpdates(ctx)
+	_, err := rt.StartTaskNamed("updates", "updates_done", func(ctx context.Context) (map[string]any, error) {
+		rows, repoOnly, err := r.mgr.ListUpdates(ctx)
 		if err != nil {
 			return map[string]any{"rows": []any{}, "count": 0, "error": err.Error()}, nil
 		}
-		return map[string]any{"rows": rowsToAny(rows), "count": len(rows)}, nil
+		return map[string]any{"rows": rowsToAny(rows), "repoOnly": repoOnly}, nil
 	})
 	return err
 }
@@ -526,16 +526,12 @@ func (r *Runner) onSearchInput(rt *tui.Runtime, payload any, submit bool) {
 	if submit && q == "" {
 		return
 	}
-	length := utf8.RuneCountInString(q)
-	if !submit && length < 2 {
+	if q == "" {
 		rt.CancelTaskNamed("info")
 		rt.CancelTaskNamed("pkgbuild")
 		r.pkgURL = ""
 		r.resetListSelection(rt, "search", " Packages (Search) ", defaultInspectorText, "Ready", "READY", cGreen)
 		setBusy(rt, false)
-		if length == 1 {
-			setStatus(rt, "Type more or press Enter", "SEARCH", cCyan)
-		}
 		return
 	}
 	if r.activeMode != "search" {
@@ -547,7 +543,10 @@ func (r *Runner) onSearchInput(rt *tui.Runtime, payload any, submit bool) {
 		return
 	}
 	delay := 250 * time.Millisecond
-	if length == 2 {
+	switch utf8.RuneCountInString(q) {
+	case 1:
+		delay = 500 * time.Millisecond
+	case 2:
 		delay = 350 * time.Millisecond
 	}
 	r.startSearchTask(rt, q, delay)
@@ -561,21 +560,31 @@ func (r *Runner) startSearchTask(rt *tui.Runtime, query string, delay time.Durat
 			if ctx.Err() != nil {
 				return
 			}
-			r.sendAction("search_done", map[string]any{
-				"rows":    rowsToAny(repoRows),
-				"count":   len(repoRows),
-				"query":   query,
-				"partial": true,
-			})
+			r.sendAction("search_done", searchResults(query, repoRows, true))
 		})
 		if err != nil {
 			return map[string]any{"rows": []any{}, "count": 0, "query": query, "error": err.Error()}, nil
 		}
-		return map[string]any{"rows": rowsToAny(rows), "count": len(rows), "query": query, "partial": false}, nil
+		return searchResults(query, rows, false), nil
 	})
 	if err != nil {
 		r.onSearchDone(rt, map[string]any{"query": query, "error": err.Error()})
 	}
+}
+
+func searchResults(query string, rows []service.PackageRow, partial bool) map[string]any {
+	const tableBudgetBytes = 1000 * 1024
+	const previewLimit = 1000
+	total := len(rows)
+	size := 0
+	for i, row := range rows {
+		size += len(`["","","","",""],`) + len(row.Repo) + len(row.Name) + len(row.Ver) + len(row.Status) + len(row.Stats)
+		if size > tableBudgetBytes {
+			rows = rows[:min(previewLimit, i)]
+			break
+		}
+	}
+	return map[string]any{"rows": rowsToAny(rows), "count": total, "query": query, "partial": partial}
 }
 
 func (r *Runner) onPkgEvent(rt *tui.Runtime, payload any, delay time.Duration) {
@@ -1024,6 +1033,14 @@ func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
 	if !partial {
 		setBusy(rt, false)
 	}
+	rows, _ := payloadSlice(payload, "rows")
+	count := len(rows)
+	total := int(payloadFloat(payload, "count", 0))
+	title := " Packages (Search) "
+	if total > count {
+		title = fmt.Sprintf(" Packages · %d of %d ", count, total)
+	}
+	_ = rt.Patch("table_panel", map[string]any{"title": title})
 	if errMsg := payloadString(payload, "error", ""); errMsg != "" && !partial {
 		_ = rt.Patch("pkg_table", map[string]any{"rows": []any{}})
 		r.selectedPkg = ""
@@ -1034,15 +1051,13 @@ func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
 		setStatus(rt, "Search failed: "+errMsg, "ERROR", cRed)
 		return
 	}
-	rows, _ := payloadSlice(payload, "rows")
-	count := len(rows)
 	if count > 0 {
 		_ = rt.Patch("pkg_table", map[string]any{"rows": rows})
 		r.syncSelectedPkg(rt, rows)
 		if partial {
 			setStatus(rt, fmt.Sprintf("%d repo · searching AUR", count), "SEARCHING", cCyan)
 		} else {
-			setStatus(rt, fmt.Sprintf("Found %d packages", count), "DONE", cGreen)
+			setStatus(rt, fmt.Sprintf("Found %d packages", max(total, count)), "DONE", cGreen)
 		}
 		return
 	}
@@ -1063,13 +1078,18 @@ func (r *Runner) onUpdatesDone(rt *tui.Runtime, payload any) {
 	}
 	setBusy(rt, false)
 	if errMsg := payloadString(payload, "error", ""); errMsg != "" {
-		setStatus(rt, "Failed to load updates: "+errMsg, "ERROR", cRed)
+		_ = rt.Patch("inspector_viewport", map[string]any{"text": "Could not check updates: " + errMsg + "\nSelect Updates to retry."})
+		setStatus(rt, "Update check failed", "ERROR", cRed)
 		return
 	}
 	rows, ok := payloadSlice(payload, "rows")
 	if !ok {
 		setStatus(rt, "Failed to load updates", "ERROR", cRed)
 		return
+	}
+	repoOnly := payloadBool(payload, "repoOnly", false)
+	if repoOnly {
+		_ = rt.Patch("table_panel", map[string]any{"title": " Repo Updates · AUR unavailable "})
 	}
 	_ = rt.Patch("pkg_table", map[string]any{"rows": rows})
 	if len(rows) > 0 {
@@ -1084,6 +1104,11 @@ func (r *Runner) onUpdatesDone(rt *tui.Runtime, payload any) {
 	r.selectedStatus = "-"
 	updateActionButtons(rt, "-")
 	_ = rt.Patch("inspector_panel", map[string]any{"title": " Inspector "})
+	if repoOnly {
+		_ = rt.Patch("inspector_viewport", map[string]any{"text": "No repository updates.\nAUR check unavailable.\nSelect Updates to retry."})
+		setStatus(rt, "AUR unavailable", "PARTIAL", cYellow)
+		return
+	}
 	_ = rt.Patch("inspector_viewport", map[string]any{"text": "System is up to date. No pending updates found.", "show_line_numbers": false})
 	setStatus(rt, "System is up to date (0 updates)", "UP TO DATE", cGreen)
 }

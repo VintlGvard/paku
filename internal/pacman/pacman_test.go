@@ -124,7 +124,7 @@ func TestLivePacmanOperations(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("ListUpdates", func(t *testing.T) {
-		items, err := ListUpdates(ctx)
+		items, _, err := ListUpdates(ctx)
 		if err != nil {
 			t.Fatalf("ListUpdates failed: %v", err)
 		}

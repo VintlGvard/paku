@@ -108,7 +108,7 @@ func buildTabRow() *tui.Node {
 func buildSearchRow() *tui.Node {
 	return tui.Row(
 		tui.Text(" 󰍉 ").FG(cCyan),
-		tui.Input("search_query", "Type 2+ characters to search packages...").
+		tui.Input("search_query", "Type to search packages...").
 			SetID("search_box").
 			Grow(1).
 			Color(cFg, cSurface).

@@ -128,15 +128,26 @@ func InstalledPackages(ctx context.Context) (map[string]string, error) {
 	return pkgs, nil
 }
 
-func ListUpdates(ctx context.Context) ([]PackageItem, error) {
+func ListUpdates(ctx context.Context) (items []PackageItem, repoOnly bool, err error) {
 	out, err := execCmd(ctx, "yay", "-Qu", "--color=never")
-	if err != nil && !isEmptyQueryExit(err, out) && strings.TrimSpace(out) == "" {
-		out, err = execCmd(ctx, "pacman", "-Qu", "--color=never")
-		if err != nil && !isEmptyQueryExit(err, out) && strings.TrimSpace(out) == "" {
-			return nil, err
+	if err == nil || isEmptyQueryExit(err, out) {
+		items = ParsePacmanUpdates(out)
+		if len(items) > 0 || strings.TrimSpace(out) == "" {
+			return items, false, nil
 		}
 	}
-	return ParsePacmanUpdates(out), nil
+	if ctx.Err() != nil {
+		return nil, false, ctx.Err()
+	}
+	out, err = execCmd(ctx, "pacman", "-Qu", "--color=never")
+	if err != nil && !isEmptyQueryExit(err, out) {
+		return nil, true, err
+	}
+	items = ParsePacmanUpdates(out)
+	for i := range items {
+		items[i].Repo = "repo"
+	}
+	return items, true, nil
 }
 
 func ParsePacmanUpdates(raw string) []PackageItem {

@@ -83,12 +83,12 @@ paku/
 | Key | Action |
 |---|---|
 | `/` or `Ctrl+F` | Focus search bar |
-| Type 2+ characters | Search automatically after a short pause, keeping focus in the search bar |
-| `Enter` | Search immediately (even for one character) and focus results, or inspect the selected package |
+| Start typing | Search after a pause: 500 ms for one character, 350 ms for two, 250 ms for longer queries |
+| `Enter` | Search immediately and focus results, or inspect the selected package |
 | `Up` / `Down` / `j` / `k` | Navigate package list (triggers debounced card preview) |
 | `Mouse Wheel` | Scroll package list with instant live details preview |
 | `1` | Switch to **Search** tab |
-| `2` | Switch to **Updates** tab (`yay -Qu`) |
+| `2` | Check for updates with `yay -Qu`. If unavailable, show repository updates from `pacman -Qu` |
 | `3` | Switch to **Installed** tab (`pacman -Qen` / `-Qem`) |
 | `4` | Switch to **Orphans** tab (`pacman -Qtdq`) |
 
