@@ -11,6 +11,11 @@ import (
 )
 
 func TestCalcStatus(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "vercmp"), []byte("#!/bin/sh\necho -1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
 	installedMap := map[string]string{
 		"ripgrep": "14.1.0-1",
 		"curl":    "8.6.0-1",
@@ -55,7 +60,7 @@ func TestCalcStatus(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := calcStatus(tt.pkgName, tt.ver, tt.fallback, installedMap)
+			got := NewManager().status(t.Context(), tt.pkgName, tt.ver, tt.fallback, installedMap)
 			if got != tt.want {
 				t.Fatalf("calcStatus(%q, %q) = %q, want %q", tt.pkgName, tt.ver, got, tt.want)
 			}
@@ -90,7 +95,7 @@ func TestSingleCharacterSearch(t *testing.T) {
 	rows, err := NewManager().Search(t.Context(), "a", func([]PackageRow) {
 		t.Error("redundant partial result without AUR search")
 	})
-	if err != nil || len(rows) != 1 || rows[0].Status != "update" {
+	if err != nil || len(rows) != 1 || rows[0].Status != "different" {
 		t.Fatalf("unexpected results: %v, %v", rows, err)
 	}
 }
@@ -148,4 +153,47 @@ func TestConcurrentGetInstalledMap(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestRankAndStableTies(t *testing.T) {
+	rows := []PackageRow{{Name: "description"}, {Name: "myvim"}, {Name: "n-vim"}, {Name: "vim-git"}, {Name: "vim"}, {Name: "vim-bin"}}
+	rank(rows, "VIM")
+	for i, name := range []string{"vim", "vim-git", "vim-bin", "n-vim", "myvim", "description"} {
+		if rows[i].Name != name {
+			t.Error(rows)
+		}
+	}
+}
+
+func TestFailedRecipeCanRetry(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	write := func(code string) {
+		if err := os.WriteFile(filepath.Join(bin, "yay"), []byte("#!/bin/sh\n"+code+"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := NewManager()
+	write("exit 1")
+	if _, err := m.GetPKGBUILD(t.Context(), "pkg"); err == nil {
+		t.Fatal("expected fetch error")
+	}
+	write("echo pkgname=pkg")
+	if got, err := m.GetPKGBUILD(t.Context(), "pkg"); err != nil || got != "pkgname=pkg\n" {
+		t.Fatal(got, err)
+	}
+}
+
+func BenchmarkRank(b *testing.B) {
+	src := make([]PackageRow, 12000)
+	names := []string{"lib-foo", "tool", "foo", "other-foo", "fooutil", "myfoo"}
+	for i := range src {
+		src[i].Name = names[i%len(names)]
+	}
+	rows := make([]PackageRow, len(src))
+	b.ReportAllocs()
+	for b.Loop() {
+		copy(rows, src)
+		rank(rows, "foo")
+	}
 }

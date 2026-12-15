@@ -137,7 +137,7 @@ func (t *execProgressTracker) processChunk(chunk string) progressUpdate {
 			strings.Contains(line, "% Total") ||
 			strings.Contains(line, "% Received") ||
 			strings.Contains(line, "Resuming transfer") ||
-			downloadingRegex.MatchString(line):
+			(strings.ContainsAny(line, "dD") && downloadingRegex.MatchString(line)):
 			t.downloadActive = true
 		}
 
@@ -169,20 +169,22 @@ func (t *execProgressTracker) processChunk(chunk string) progressUpdate {
 			t.downloadActive = false
 		}
 
-		if m := curlLeadingPctRegex.FindStringSubmatch(line); len(m) == 3 && m[2] != "0" && m[2] != "" {
-			t.downloadActive = true
-			pct, err := strconv.Atoi(m[1])
-			hasUnit := strings.ContainsAny(strings.ToLower(m[2]), "kmgt")
-			valNum, _ := strconv.ParseFloat(m[2], 64)
-			isTiny := !hasUnit && valNum < 10000
-			if err == nil && pct >= 0 && pct <= 100 && !isTiny {
-				pNorm := float64(pct) / 100.0
-				if shouldAdvanceProgress(pNorm, newP) {
-					newP = pNorm
+		if lead := strings.TrimSpace(line); len(lead) > 0 && lead[0] >= '0' && lead[0] <= '9' {
+			if m := curlLeadingPctRegex.FindStringSubmatch(line); len(m) == 3 && m[2] != "0" && m[2] != "" {
+				t.downloadActive = true
+				pct, err := strconv.Atoi(m[1])
+				hasUnit := strings.ContainsAny(strings.ToLower(m[2]), "kmgt")
+				valNum, _ := strconv.ParseFloat(m[2], 64)
+				isTiny := !hasUnit && valNum < 10000
+				if err == nil && pct >= 0 && pct <= 100 && !isTiny {
+					pNorm := float64(pct) / 100.0
+					if shouldAdvanceProgress(pNorm, newP) {
+						newP = pNorm
+					}
 				}
 			}
-		}
 
+		}
 		if !t.downloadActive {
 			continue
 		}

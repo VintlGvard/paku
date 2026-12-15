@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 1.3.0 development
+
+- Rank package names, show descriptions and AUR metadata immediately, and identify partial search results.
+- Filter lists locally, refresh cached data, recall queries and copy package information.
+- Include dependencies and foreign packages in Installed. Show version direction with vercmp and split update versions into separate columns.
+- Inspect local files and keep selected dependencies as explicitly installed.
+- Review marked targets and skipped packages. F3 now removes only targets, Ctrl+X includes unused dependencies.
+- Keep package manager prompts interactive. Closing a running console is blocked. Interrupts require confirmation and completed output stays visible.
+- Add direct tab entry points, multi-word queries, file ownership lookup and application-specific help and version flags.
+
 ## [1.2.0] - 2026-12-15
 
 ### Added

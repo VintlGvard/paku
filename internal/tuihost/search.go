@@ -1,0 +1,168 @@
+package tuihost
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/VintlGvard/LugoTUI/tui"
+	"github.com/VintlGvard/paku/internal/service"
+)
+
+func (r *Runner) switchToSearch(rt *tui.Runtime) {
+	if r.activeMode != "search" {
+		r.all = nil
+		r.visible = nil
+		r.clearResults(rt, defaultInspectorText)
+		rt.CancelTaskNamed(r.activeMode)
+	}
+	updateTabStyles(rt, "search")
+	r.activeMode = "search"
+	_ = rt.Patch("table_panel", map[string]any{"title": " Packages (Search) "})
+	_ = rt.SetFocus("search_box")
+	setStatus(rt, "Search mode active. Type query...", "SEARCH", cPrimary)
+}
+
+func (r *Runner) onSearchInput(rt *tui.Runtime, payload any, submit bool) {
+	q := strings.TrimSpace(payloadString(payload, "value", rt.String("search_query")))
+	if submit && q == "" {
+		return
+	}
+	if q == "" {
+		r.resetListSelection(rt, "search", " Packages (Search) ", defaultInspectorText, "Ready", "READY", cGreen)
+		return
+	}
+	if r.activeMode != "search" {
+		r.resetFilter(rt)
+		r.switchToSearch(rt)
+	}
+	if submit {
+		if len(r.history) == 0 || r.history[len(r.history)-1] != q {
+			r.history = append(r.history, q)
+			if len(r.history) > 25 {
+				r.history = r.history[1:]
+			}
+		}
+		r.historyIndex = len(r.history)
+		r.startSearchTask(rt, q, 0)
+		_ = rt.SetFocus("pkg_table")
+		return
+	}
+	delay := 250 * time.Millisecond
+	switch utf8.RuneCountInString(q) {
+	case 1:
+		delay = 500 * time.Millisecond
+	case 2:
+		delay = 350 * time.Millisecond
+	}
+	r.startSearchTask(rt, q, delay)
+}
+
+func (r *Runner) startSearchTask(rt *tui.Runtime, query string, delay time.Duration) {
+	setBusy(rt, true)
+	setStatus(rt, "Searching: "+query, "SEARCHING", cCyan)
+	if r.lastSearch != query {
+		r.pin = false
+		r.lastSearch = query
+	}
+	r.searchID++
+	id := r.searchID
+	demo := r.cfg.TestMode
+	_, err := rt.StartTaskDebounced("search", delay, "search_done", func(ctx context.Context) (map[string]any, error) {
+		if demo {
+			var found []service.PackageRow
+			for _, p := range demoRows() {
+				if matches(p, "", strings.ToLower(query)) {
+					found = append(found, p)
+				}
+			}
+			return searchResults(query, found, false), nil
+		}
+		rows, err := r.mgr.Search(ctx, query, func(repoRows []service.PackageRow) {
+			if ctx.Err() != nil {
+				return
+			}
+			result := searchResults(query, repoRows, true)
+			result["request"] = fmt.Sprint(id)
+			r.sendAction("search_done", result)
+		})
+		if err != nil {
+			if len(rows) > 0 {
+				result := searchResults(query, rows, false)
+				result["warning"] = err.Error()
+				return result, nil
+			}
+			return map[string]any{"rows": []any{}, "count": 0, "query": query, "error": err.Error()}, nil
+		}
+		return searchResults(query, rows, false), nil
+	})
+	if err != nil {
+		r.onSearchDone(rt, map[string]any{"query": query, "error": err.Error()})
+	}
+}
+
+func searchResults(query string, rows []service.PackageRow, partial bool) map[string]any {
+	const tableBudgetBytes = 1000 * 1024
+	const previewLimit = 1000
+	total := len(rows)
+	size := 0
+	for i, row := range rows {
+		size += len(`["","","","",""],`) + len(row.Repo) + len(row.Name) + len(row.Ver) + len(row.Status) + len(row.Stats) + len(row.Description) + len(row.Installed) + len(row.Reason) + len(row.Metadata) + 12
+		if size > tableBudgetBytes {
+			rows = rows[:min(previewLimit, i)]
+			break
+		}
+	}
+	return map[string]any{"rows": rowsToAny(rows), "count": total, "query": query, "partial": partial}
+}
+
+func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
+	if id := payloadString(payload, "request", ""); id != "" && id != fmt.Sprint(r.searchID) {
+		return
+	}
+	query := payloadString(payload, "query", "")
+	if r.activeMode != "search" || (query != "" && !strings.EqualFold(query, strings.TrimSpace(rt.String("search_query")))) {
+		return
+	}
+	partial := payloadBool(payload, "partial", false)
+	if !partial {
+		r.searchID++ // Ignore a queued repository preview after the final response.
+		setBusy(rt, false)
+	}
+	rows, _ := payloadSlice(payload, "rows")
+	count := len(rows)
+	total := int(payloadFloat(payload, "count", 0))
+	title := " Packages (Search) "
+	if total > count {
+		title = fmt.Sprintf(" Packages · %d of %d ", count, total)
+	}
+	_ = rt.Patch("table_panel", map[string]any{"title": title})
+	if errMsg := payloadString(payload, "error", ""); errMsg != "" && !partial {
+		r.all = nil
+		r.visible = nil
+		r.clearResults(rt, "Search failed: "+errMsg)
+		setStatus(rt, "Search failed: "+errMsg, "ERROR", cRed)
+		return
+	}
+	if count > 0 {
+		r.acceptRows(rt, rows)
+
+		if warning := payloadString(payload, "warning", ""); warning != "" {
+			_ = rt.Patch("table_panel", map[string]any{"title": " " + strings.SplitN(warning, ":", 2)[0] + " "})
+			setStatus(rt, warning, "PARTIAL", cYellow)
+		} else if partial {
+			setStatus(rt, fmt.Sprintf("%d repo · searching AUR", count), "SEARCHING", cCyan)
+		} else {
+			setStatus(rt, fmt.Sprintf("Found %d packages", max(total, count)), "DONE", cGreen)
+		}
+		return
+	}
+	if !partial {
+		r.all = nil
+		r.visible = nil
+		r.clearResults(rt, "No packages found for query.")
+		setStatus(rt, "No packages found", "EMPTY", cMuted)
+	}
+}

@@ -1,132 +1,85 @@
 # PAKU
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Arch Linux](https://img.shields.io/badge/Arch%20Linux-pacman%20%7C%20AUR-1793d1.svg?logo=arch-linux&logoColor=white)](https://archlinux.org)
-[![Powered by: LugoTUI](https://img.shields.io/badge/UI%20Engine-LugoTUI%20v0.5.0-89b4fa.svg)](https://github.com/VintlGvard/LugoTUI)
+**Find, inspect and manage Arch Linux packages in the terminal.** Search the repositories and AUR together, inspect a PKGBUILD, then answer the package manager's own prompts without leaving the interface.
 
-**A terminal package manager for Arch Linux, built with Go and [LugoTUI](https://github.com/VintlGvard/LugoTUI).**
+Built with Go and [LugoTUI](https://github.com/VintlGvard/LugoTUI). Package transactions use `yay`. Run PAKU as your normal user.
 
-Search repositories and the AUR, inspect packages, and manage updates from one terminal. PAKU forwards package manager flags to `yay`.
+## Getting started
 
----
-
-## Why PAKU?
-
-* ⚡ **Live Search:** One character searches repositories. From two characters onward, PAKU also queries the AUR in parallel. Repository matches appear while the AUR request is pending.
-* 🧠 **Smart Debounced Inspection:** Rapid table scrolling and mouse wheel navigation automatically debounces package lookups with zero network or I/O spam.
-* 🪟 **Live Package Inspector:** Instant preview of package details, dependencies, licenses, and raw `PKGBUILD` with syntax line numbers.
-* 🔄 **Transparent CLI Proxy:** Drop-in alias for `yay` and `pacman` (`paku -Syu`, `paku -S ripgrep`, `paku -Rns ...`). Non-interactive commands pass straight through.
-* 🛡️ **Interactive Pseudo-Terminal (PTY):** Follow installation and removal progress and respond to prompts in the terminal.
-* 📦 **Zero CGO, 100% Pure Go:** Statically compiled pure-Go application using LugoTUI's Go View Builder DSL (`CGO_ENABLED=0`).
-* 🎯 **Dynamic Actions & Batch Operations:** Context-aware buttons (Install / Remove / Upgrade), multi-selection (`Space`), and instant modal confirmations.
-
----
-
-## Quickstart
-
-### Installation
-
-On Arch Linux, PAKU uses `pacman` for repository queries and `yay` for package operations, PKGBUILD previews, and CLI forwarding.
-
-For Linux x86-64, download `paku-linux-amd64` and `SHA256SUMS` from [GitHub Releases](https://github.com/VintlGvard/paku/releases/latest). In the download directory, run:
+Install `pacman` (including `vercmp`), `yay`, Go 1.27.1 or later and Make. From this checkout run
 
 ```sh
-sha256sum -c SHA256SUMS && install -Dm755 paku-linux-amd64 ~/.local/bin/paku
+make install                  # ~/.local/bin/paku
+paku --demo                   # simulate transactions without changing packages
+paku                          # open the browser
+paku neovim                   # search for a package
+paku --owns /usr/bin/bash     # look up the owner and search for it
+paku --updates                # also --installed and --orphans
 ```
 
-To build from source, use **Go 1.27.1+** and `make`:
+Add `~/.local/bin` to PATH if needed. The [published binaries](https://github.com/VintlGvard/paku/releases) may predate changes on this branch.
+
+## CLI
+
+PAKU handles `--tui`, `--demo`, `--test`, `--check`, `--socket PATH`, the entry points above, `--paku-version` and `--paku-help`. Other leading flags go directly to yay with their original arguments, terminal streams and exit code.
 
 ```sh
-# Clone and install to ~/.local/bin/paku
-git clone https://github.com/VintlGvard/paku.git
-cd paku
-make install
+paku -Syu
+paku -S --needed ripgrep
+paku -R example
+paku --tui -- test            # literal query
 ```
 
-Ensure `~/.local/bin` is in your `$PATH`.
-
-### Basic Usage
-
-```sh
-paku                 # Launch interactive TUI
-paku ripgrep         # Launch TUI with preloaded search query
-
-# Transparent CLI proxying (passes directly to yay):
-paku -Syu            # Full system upgrade
-paku -S neovim       # Install a package
-paku -Rns alacritty  # Remove package with unneeded dependencies
-```
-
----
-
-## Architecture: Pure Go + LugoTUI DSL
-
-PAKU strictly separates backend systems programming from declarative UI construction in pure Go:
-
-```
-paku/
-├── cmd/
-│   └── paku/
-│       └── main.go           # CLI dispatcher (transparent pass-through vs TUI mode)
-├── internal/
-│   ├── aur/                  # Direct Arch User Repository RPC v5 client (net/http, JSON)
-│   ├── pacman/               # Parsers and command executors (pacman -Ss, -Qu, -Qen, -Qtdq)
-│   ├── cache/                # Thread-safe in-memory TTL store (RWMutex with auto-pruning)
-│   ├── service/              # Concurrent orchestration, version diffing, and caching
-│   └── tuihost/              # Pure-Go LugoTUI View Builder DSL (view.go, theme.go), PTY runner (exec.go), progress tracker, and handlers
-├── Makefile
-└── go.mod
-```
-
-1. **Pure-Go Declarative View:** `internal/tuihost/view.go` and `theme.go` construct the widget tree (Flexbox panels, data tables, modals, Catppuccin Mocha palette, and keymaps) using LugoTUI's Go View Builder DSL.
-2. **Concurrent I/O & PTY Runtime:** `internal/tuihost/host.go`, `exec.go`, and `progress.go` run background tasks (`rt.StartTaskDebounced`, `rt.StartTaskNamed`), talk to `pacman`/`yay` over PTYs, and stream live output via `Program.Send`.
-3. **Agent IPC Socket:** Supports headless verification (`--check`) and external JSON Lines socket integration (`--socket`).
-
----
-
-## Keybindings
-
-### Navigation & Search
+## Navigation
 
 | Key | Action |
 |---|---|
-| `/` or `Ctrl+F` | Focus search bar |
-| Start typing | Search after a pause: 500 ms for one character, 350 ms for two, 250 ms for longer queries |
-| `Enter` | Search immediately and focus results, or inspect the selected package |
-| `Up` / `Down` / `j` / `k` | Navigate package list (triggers debounced card preview) |
-| `Mouse Wheel` | Scroll package list with instant live details preview |
-| `1` | Switch to **Search** tab |
-| `2` | Check for updates with `yay -Qu`. If unavailable, show repository updates from `pacman -Qu` |
-| `3` | Switch to **Installed** tab (`pacman -Qen` / `-Qem`) |
-| `4` | Switch to **Orphans** tab (`pacman -Qtdq`) |
+| Ctrl+F | Global search |
+| Enter | Submit search immediately or inspect a table row |
+| ↑ ↓ / j k | Browse results |
+| 1–4 in table or Alt+1–4 | Search, Updates, Installed, Orphans |
+| / in table | Filter the current list locally |
+| f | Cycle source or installation filters in Search and Installed |
+| Esc | Clear a filter, leave the input or dismiss a dialog |
+| Ctrl+P in search | Recall a submitted query from this session |
+| Ctrl+R | Clear cached data and reload the current view |
+| ? | Show help |
+| Ctrl+Q / Ctrl+C | Quit while idle |
 
-### Package Actions
+One character searches repositories after 500 ms. Two characters also search AUR after 350 ms. Longer queries wait 250 ms. Exact names rank first, followed by prefixes, hyphenated components, other name matches and description matches. Repository results can appear while AUR is pending. A warning identifies incomplete results. Very large responses show a preview with a total count. Refine the query to see omitted matches.
 
-| Key | Action |
+Installed includes dependencies. `foreign` means missing from the configured sync databases and does not establish AUR origin. Updates uses `yay -Qu` with a `pacman -Qu` fallback. This view does not refresh sync databases. An unknown source stays unknown. If version comparison is unavailable, differing versions are labelled `different`.
+
+## Inspect and act
+
+| Key in table | Action |
 |---|---|
-| `Space` | Toggle mark (`[x]`) for batch operations |
-| `i` / `F2` | Install selected or marked packages (`yay -S`) |
-| `r` / `F3` | Remove selected or marked packages (`yay -Rns`) |
-| `u` / `F4` | Upgrade package or trigger system update (`yay -Syu`) |
-| `p` / `F6` | Toggle between Package Info and `PKGBUILD` viewer |
-| `F7` / `Ctrl+W` | Open upstream project URL in browser (`xdg-open`) |
-| `F8` | Clean package cache (`yay -Sc`) |
-| `F9` | Remove orphan dependencies (`yay -Yc`) |
-| `Ctrl+Q` | Quit PAKU |
+| Space / Ctrl+D | Toggle a mark / clear all marks |
+| F2 / i | Install or upgrade eligible targets with `yay -S --needed` |
+| F3 / r | Remove selected packages with `yay -R` |
+| Ctrl+X | Also remove unused dependencies with `yay -Rs` |
+| F4 / u | Full system upgrade with `yay -Syu`, regardless of marks |
+| F5 / F6 / F7 | Info, PKGBUILD, open upstream URL with xdg-open |
+| l | Show installed files |
+| e | Keep the highlighted dependency as explicitly installed |
+| y / Alt+y | Copy name / install command |
+| Alt+w / Alt+c | Copy upstream URL / inspector content |
+| F8 / F9 | Clean cache / clean all orphans via yay |
 
----
+Marks persist across tabs and take precedence over the cursor for batch installation and removal. Review the command and skipped packages before starting. Successful commands clear the submitted targets. Failure keeps the selection for review. Clipboard support depends on the system clipboard tools.
+
+PAKU leaves transaction questions to yay and pacman. Read their dependency and removal summaries before answering. The console masks typed responses. Press Esc twice within four seconds to request an interrupt. Wait for the process to finish before closing the console. Successful output remains available until dismissed.
 
 ## Development
 
 ```sh
-make build      # Compile standalone binary (./paku)
-make test       # Run complete test suite with race detector
-make check-ui   # Headless UI layout and syntax validation
-make install    # Install binary into ~/.local/bin/paku
+make build
+make test                      # race detector
+make check-ui                  # validate the widget tree
+go vet ./...
+go test -run '^$' -bench . -benchmem ./internal/...
 ```
 
----
+The test suite includes simulated terminal screens and temporary package manager scripts. Live read-only checks require pacman and populated sync databases. Version integration checks require vercmp. Use `--socket PATH` for LugoTUI IPC.
 
-## License
-
-Distributed under the **[MIT License](LICENSE)**.
+[MIT license](LICENSE)

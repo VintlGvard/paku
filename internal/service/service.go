@@ -15,11 +15,15 @@ import (
 )
 
 type PackageRow struct {
-	Repo   string
-	Name   string
-	Ver    string
-	Status string
-	Stats  string
+	Description string
+	Installed   string
+	Reason      string
+	Metadata    string
+	Repo        string
+	Name        string
+	Ver         string
+	Status      string
+	Stats       string
 }
 
 type PackageDetails struct {
@@ -66,10 +70,21 @@ func (m *Manager) getInstalledMap(ctx context.Context) map[string]string {
 	return nil
 }
 
-func calcStatus(name, ver, fallback string, inst map[string]string) string {
+func (m *Manager) status(ctx context.Context, name, ver, fallback string, inst map[string]string) string {
+	if inst == nil && fallback == "-" {
+		return "unknown"
+	}
 	if instVer, ok := inst[name]; ok {
 		if ver != "" && instVer != "" && ver != instVer {
-			return "update"
+			key := "cmp:" + instVer + " " + ver
+			if cached, ok := m.cache.Get(key); ok {
+				return cached.(string)
+			}
+			result := pacman.Compare(ctx, instVer, ver)
+			if result != "different" {
+				m.cache.Set(key, result)
+			}
+			return result
 		}
 		return "installed"
 	}
@@ -114,12 +129,19 @@ func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func(
 	rows := toRows(repoPkgs)
 	for i := range rows {
 		p := &rows[i]
-		p.Status = calcStatus(p.Name, p.Ver, p.Status, installedMap)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		p.Installed = installedMap[p.Name]
+		p.Status = m.status(ctx, p.Name, p.Ver, p.Status, installedMap)
 	}
+	ranked := false
 	select {
 	case <-aurDone:
 	default:
 		if len(rows) > 0 && len(onRepoFound) > 0 && onRepoFound[0] != nil {
+			rank(rows, query)
+			ranked = true
 			onRepoFound[0](rows)
 		}
 		<-aurDone
@@ -137,16 +159,31 @@ func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func(
 		return nil, aurErr
 	}
 	if len(aurPkgs) > 0 {
-		rows = appendAUR(rows, aurPkgs, installedMap)
+		rows = m.appendAUR(ctx, rows, aurPkgs, installedMap)
+	}
+	if !ranked || len(aurPkgs) > 0 {
+		rank(rows, query)
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if repoErr != nil {
+		return rows, fmt.Errorf("Repositories unavailable: %w", repoErr)
+	}
+	if aurErr != nil {
+		return rows, fmt.Errorf("AUR unavailable: %w", aurErr)
+	}
+	if installedMap == nil {
+		return rows, fmt.Errorf("Installed package list unavailable")
 	}
 	const maxCachedRows = 1000
-	if repoErr == nil && aurErr == nil && installedMap != nil && len(rows) <= maxCachedRows {
+	if len(rows) <= maxCachedRows {
 		m.cache.Set(cacheKey, rows)
 	}
 	return rows, nil
 }
 
-func appendAUR(rows []PackageRow, aurPkgs []aur.Package, installedMap map[string]string) []PackageRow {
+func (m *Manager) appendAUR(ctx context.Context, rows []PackageRow, aurPkgs []aur.Package, installedMap map[string]string) []PackageRow {
 	slices.SortFunc(aurPkgs, func(a, b aur.Package) int {
 		return cmp.Compare(b.NumVotes, a.NumVotes)
 	})
@@ -157,9 +194,13 @@ func appendAUR(rows []PackageRow, aurPkgs []aur.Package, installedMap map[string
 	}
 	rows = slices.Grow(rows, len(aurPkgs))
 	for _, p := range aurPkgs {
+		if ctx.Err() != nil {
+			break
+		}
 		if seen[p.Name] {
 			continue
 		}
+		seen[p.Name] = true
 		var stats string
 		if p.Popularity > 0 {
 			stats = fmt.Sprintf("+%d %.1f", p.NumVotes, p.Popularity)
@@ -167,10 +208,11 @@ func appendAUR(rows []PackageRow, aurPkgs []aur.Package, installedMap map[string
 			stats = fmt.Sprintf("+%d", p.NumVotes)
 		}
 		rows = append(rows, PackageRow{
-			Repo:   "aur",
-			Name:   p.Name,
-			Ver:    p.Version,
-			Status: calcStatus(p.Name, p.Version, "-", installedMap),
+			Repo:        "aur",
+			Name:        p.Name,
+			Ver:         p.Version,
+			Description: p.Description, Installed: installedMap[p.Name], Metadata: aurSummary(p),
+			Status: m.status(ctx, p.Name, p.Version, "-", installedMap),
 			Stats:  stats,
 		})
 	}
@@ -179,14 +221,27 @@ func appendAUR(rows []PackageRow, aurPkgs []aur.Package, installedMap map[string
 }
 
 func (m *Manager) GetDetails(ctx context.Context, name string) (PackageDetails, error) {
-	cacheKey := "info:" + name
+	return m.Details(ctx, name, "")
+}
+
+func (m *Manager) Details(ctx context.Context, name, source string) (PackageDetails, error) {
+	cacheKey := "info:" + source + ":" + name
 	if val, ok := m.cache.Get(cacheKey); ok {
 		if d, ok := val.(PackageDetails); ok {
 			return d, nil
 		}
 	}
 
-	info, err := pacman.PackageInfo(ctx, name)
+	var info string
+	var err error
+	switch source {
+	case "local":
+		info, err = pacman.LocalInfo(ctx, name)
+	case "repo":
+		info, err = pacman.RepoInfo(ctx, name)
+	default:
+		info, err = pacman.PackageInfo(ctx, name)
+	}
 	if ctx.Err() != nil {
 		return PackageDetails{}, ctx.Err()
 	}
@@ -236,7 +291,7 @@ func toRows(items []pacman.PackageItem) []PackageRow {
 	rows := make([]PackageRow, len(items))
 	for i, it := range items {
 		rows[i] = PackageRow{
-			Repo:   it.Repo,
+			Description: it.Description, Installed: it.Installed, Reason: it.Reason, Repo: it.Repo,
 			Name:   it.Name,
 			Ver:    it.Version,
 			Status: it.Status,
@@ -265,4 +320,72 @@ func (m *Manager) ListOrphans(ctx context.Context) ([]PackageRow, error) {
 		return nil, err
 	}
 	return toRows(items), nil
+}
+
+func aurSummary(p aur.Package) string {
+	var b strings.Builder
+	if p.OutOfDate > 0 {
+		b.WriteString("OUT OF DATE\n")
+	}
+	if p.Maintainer == "" {
+		b.WriteString("ORPHANED · no maintainer\n")
+	} else {
+		fmt.Fprintf(&b, "Maintainer: %s\n", p.Maintainer)
+	}
+	if p.PackageBase != "" && p.PackageBase != p.Name {
+		fmt.Fprintf(&b, "Base: %s\n", p.PackageBase)
+	}
+	if p.LastModified > 0 {
+		fmt.Fprintf(&b, "Modified: %s\n", time.Unix(p.LastModified, 0).UTC().Format("2006-01-02"))
+	}
+	fmt.Fprintf(&b, "Votes: %d · Popularity: %.2f", p.NumVotes, p.Popularity)
+	return b.String()
+}
+
+func rank(rows []PackageRow, query string) {
+	q := strings.ToLower(query)
+	part := "-" + q
+	score := func(name string) int {
+		name = strings.ToLower(name)
+		switch {
+		case name == q:
+			return 0
+		case strings.HasPrefix(name, q):
+			return 1
+		case strings.Contains(name, part):
+			return 2
+		case strings.Contains(name, q):
+			return 3
+		default:
+			return 4
+		}
+	}
+	// Five fixed relevance groups. Assign each row its final slot once,
+	// preserving source order (including AUR votes) within each group.
+	if len(rows) < 2 {
+		return
+	}
+	var next [5]int
+	slots := make([]int, len(rows))
+	for i := range rows {
+		group := score(rows[i].Name)
+		slots[i] = group
+		next[group]++
+	}
+	offset := 0
+	for i, n := range next {
+		next[i] = offset
+		offset += n
+	}
+	for i, group := range slots {
+		slots[i] = next[group]
+		next[group]++
+	}
+	for i := range rows {
+		for slots[i] != i {
+			j := slots[i]
+			rows[i], rows[j] = rows[j], rows[i]
+			slots[i], slots[j] = slots[j], slots[i]
+		}
+	}
 }

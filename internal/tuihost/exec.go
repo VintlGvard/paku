@@ -2,7 +2,6 @@ package tuihost
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -102,102 +101,24 @@ func (r *Runner) writeExecStdin(input string) {
 
 func (r *Runner) cancelActiveExec() {
 	r.mu.Lock()
-	cancel := r.activeCancel
-	cmd := r.activeCmd
-	running := r.activeRunning
-	r.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	defer r.mu.Unlock()
+	if r.activeRunning && r.activeCmd != nil {
+		_ = syscall.Kill(-r.activeCmd.Process.Pid, syscall.SIGINT)
+	} else if r.activeCancel != nil {
+		r.activeCancel()
 	}
-	if running && cmd != nil && cmd.Process != nil && cmd.Process.Pid > 0 {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		_ = cmd.Process.Kill()
-	}
-}
-
-func (r *Runner) stopAutoCloseCountdown() {
-	r.mu.Lock()
-	cancel := r.countdownCancel
-	r.countdownCancel = nil
-	r.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-}
-
-func (r *Runner) startAutoCloseCountdown() {
-	r.stopAutoCloseCountdown()
-	ctx, cancel := context.WithCancel(context.Background())
-	r.mu.Lock()
-	r.countdownCancel = cancel
-	r.mu.Unlock()
-
-	go func() {
-		defer cancel()
-		for s := 3; s >= 1; s-- {
-			r.sendAction("on_exec_countdown", map[string]any{"seconds": s})
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(1 * time.Second):
-			}
-			r.mu.Lock()
-			running := r.activeRunning
-			r.mu.Unlock()
-			if running {
-				return
-			}
-		}
-		if ctx.Err() == nil {
-			r.sendAction("auto_close_modal", map[string]any{})
-		}
-	}()
 }
 
 func normalizeExecArgs(args []string) []string {
-	var head, tail []string
-	var hasColor, hasNoConfirm, hasAnswerClean, hasAnswerDiff bool
-
-	if dashIdx := slices.Index(args, "--"); dashIdx >= 0 {
-		tail = args[dashIdx:]
-		args = args[:dashIdx]
+	head, tail := args, []string(nil)
+	if i := slices.Index(args, "--"); i >= 0 {
+		head, tail = args[:i], args[i:]
 	}
-
-	for _, a := range args {
-		if strings.HasPrefix(a, "--color") {
-			hasColor = true
-		}
-		if a == "--noconfirm" {
-			hasNoConfirm = true
-		}
-		if a == "--answerclean" || strings.HasPrefix(a, "--answerclean=") {
-			hasAnswerClean = true
-		}
-		if a == "--answerdiff" || strings.HasPrefix(a, "--answerdiff=") {
-			hasAnswerDiff = true
-		}
-		if a == "--sudoflags" || a == "--sudoloop" {
-			continue
-		}
-		head = append(head, a)
+	out := slices.Clone(head)
+	if !slices.ContainsFunc(head, func(a string) bool { return a == "--color" || strings.HasPrefix(a, "--color=") }) {
+		out = append(out, "--color=never")
 	}
-
-	if !hasColor {
-		head = append(head, "--color=never")
-	}
-	if !hasNoConfirm {
-		head = append(head, "--noconfirm")
-	}
-	if len(head) > 0 && head[0] == "yay" {
-		if !hasAnswerClean {
-			head = append(head, "--answerclean", "None")
-		}
-		if !hasAnswerDiff {
-			head = append(head, "--answerdiff", "None")
-		}
-		head = append(head, "--sudoloop")
-	}
-	return append(head, tail...)
+	return append(out, tail...)
 }
 
 func buildExecCmd(ctx context.Context, execBinary string, finalArgs []string, pr *os.File, env []string) *exec.Cmd {
@@ -211,19 +132,12 @@ func buildExecCmd(ctx context.Context, execBinary string, finalArgs []string, pr
 		cmd = exec.CommandContext(ctx, execBinary, finalArgs...)
 	}
 	cmd.Env = env
-	cmd.Cancel = func() error {
-		if cmd.Process != nil && cmd.Process.Pid > 0 {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			return cmd.Process.Kill()
-		}
-		return nil
-	}
-	cmd.WaitDelay = 3 * time.Second
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGINT) }
 	return cmd
 }
 
 func (r *Runner) executeCommandAsync(args []string, sudoPass string) {
-	r.stopAutoCloseCountdown()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	cmdArgs := normalizeExecArgs(args)
 
@@ -343,29 +257,20 @@ func (r *Runner) executeCommandAsync(args []string, sudoPass string) {
 	r.activeCancel = nil
 	r.activeRunning = false
 	r.mu.Unlock()
-	r.execRunning.Store(false)
 
-	r.mgr.ClearCache()
-
-	r.sendAction("on_exec_done", map[string]any{
-		"exitCode": exitCode,
-	})
 	cancel()
-
-	if exitCode == 0 {
-		r.startAutoCloseCountdown()
-	}
+	r.sendAction("on_exec_done", map[string]any{"exitCode": exitCode})
 }
 
 func (r *Runner) finishExecError(cancel context.CancelFunc, msg string) {
-	r.execRunning.Store(false)
+
 	r.sendAction("on_exec_chunk", map[string]any{"chunk": msg})
 	r.sendAction("on_exec_done", map[string]any{"exitCode": 1})
 	cancel()
 }
 
 func (r *Runner) simulateCommandAsync(args []string) {
-	r.stopAutoCloseCountdown()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	inCh := make(chan string, 1)
 
@@ -381,27 +286,20 @@ func (r *Runner) simulateCommandAsync(args []string) {
 		r.activeRunning = false
 		r.testInputChan = nil
 		r.mu.Unlock()
-		r.execRunning.Store(false)
+
 		cancel()
 	}()
 
 	r.sendAction("on_exec_start", map[string]any{"cmd": strings.Join(args, " ")})
 	r.sendAction("on_exec_progress", map[string]any{"percent": 0.0})
 
-	intro := ":: PAKU Simulation Mode (Testing TUI & Progress Bar)\n" +
-		":: Resolving dependencies...\n" +
-		":: Looking for conflicting packages...\n\n" +
-		"Packages (3) neovim-0.10.2-1  ripgrep-14.1.0-1  visual-studio-code-bin-1.95.1-1\n\n" +
-		"Total Download Size:    500.00 MiB\n" +
-		"Total Installed Size:   1200.00 MiB\n\n" +
-		":: Proceed with installation? [Y/n] "
-
+	label := map[string]string{"-S": "installation", "-Syu": "system upgrade", "-R": "removal", "-Rs": "removal with unused dependencies", "-Yc": "orphan cleanup", "-Sc": "cache cleanup", "-D": "installation reason change"}[args[1]]
+	intro := ":: PAKU demo · no system changes\n:: Proceed with " + label + "? [Y/n] "
 	r.sendAction("on_exec_chunk", map[string]any{"chunk": intro})
 
 	var response string
 	select {
 	case <-ctx.Done():
-		r.execRunning.Store(false)
 		r.sendAction("on_exec_chunk", map[string]any{"chunk": "\n:: Cancelled.\n"})
 		r.sendAction("on_exec_done", map[string]any{"exitCode": 130})
 		return
@@ -410,18 +308,17 @@ func (r *Runner) simulateCommandAsync(args []string) {
 
 	response = strings.TrimSpace(strings.ToLower(response))
 	if response == "n" || response == "no" {
-		r.execRunning.Store(false)
+
 		r.sendAction("on_exec_chunk", map[string]any{"chunk": "n\n:: Operation aborted by user.\n"})
 		r.sendAction("on_exec_done", map[string]any{"exitCode": 1})
 		return
 	}
 
-	r.sendAction("on_exec_chunk", map[string]any{"chunk": "y\n:: Retrieving packages...\n"})
+	r.sendAction("on_exec_chunk", map[string]any{"chunk": "y\n:: Simulating " + label + "…\n"})
 
 	for i := 1; i <= 100; i++ {
 		select {
 		case <-ctx.Done():
-			r.execRunning.Store(false)
 			r.sendAction("on_exec_chunk", map[string]any{"chunk": "\n:: Cancelled.\n"})
 			r.sendAction("on_exec_done", map[string]any{"exitCode": 130})
 			return
@@ -429,29 +326,11 @@ func (r *Runner) simulateCommandAsync(args []string) {
 		}
 
 		pct := float64(i) / 100.0
-		curMb := 500.0 * pct
-		if i == 20 || i == 40 || i == 60 || i == 80 || i == 100 {
-			chunk := fmt.Sprintf("downloading packages... %.1f MiB / 500.0 MiB (%3d%%)\n", curMb, i)
-			r.sendAction("on_exec_chunk", map[string]any{"chunk": chunk})
-		}
 		r.sendAction("on_exec_progress", map[string]any{"percent": pct})
 	}
 
-	finalize := "\n:: Processing package changes...\n" +
-		":: Checking keyring...\n" +
-		":: Checking package integrity...\n" +
-		":: Loading package files...\n" +
-		":: Checking for file conflicts...\n" +
-		"(1/3) upgrading neovim... [100%]\n" +
-		"(2/3) upgrading ripgrep... [100%]\n" +
-		"(3/3) installing visual-studio-code-bin... [100%]\n" +
-		":: Running post-transaction hooks...\n" +
-		"(1/1) Arming ConditionNeedsUpdate...\n\n" +
-		":: Simulation complete!\n"
-
-	r.execRunning.Store(false)
+	finalize := ":: Simulation complete. No packages changed.\n"
 	r.sendAction("on_exec_chunk", map[string]any{"chunk": finalize})
 	r.sendAction("on_exec_progress", map[string]any{"percent": 1.0})
 	r.sendAction("on_exec_done", map[string]any{"exitCode": 0})
-	r.startAutoCloseCountdown()
 }

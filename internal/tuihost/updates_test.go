@@ -298,7 +298,7 @@ func TestNormalizeExecArgsAndLocaleEnv(t *testing.T) {
 	if dash < 0 {
 		t.Fatalf("expected -- separator preserved, got %v", got)
 	}
-	if !slices.Contains(got[:dash], "--noconfirm") || !slices.Contains(got[:dash], "--sudoloop") {
+	if slices.Contains(got[:dash], "--noconfirm") || slices.Contains(got[:dash], "--answerdiff") || !slices.Contains(got[:dash], "--color=never") {
 		t.Fatalf("expected flags placed before --, got %v", got)
 	}
 	if got[dash+1] != "ripgrep" || got[dash+2] != "-weird" {

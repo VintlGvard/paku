@@ -37,6 +37,8 @@ func buildRootView() *tui.Node {
 			"F8":     "open_confirm_clean_cache",
 			"F9":     "open_confirm_clean_orphans",
 			"Ctrl+F": "focus_search",
+			"Ctrl+R": "refresh",
+			"Ctrl+D": "clear_marks",
 			"Ctrl+U": "open_confirm_upgrade",
 			"Ctrl+P": "toggle_pkgbuild",
 			"Ctrl+W": "open_website",
@@ -115,9 +117,10 @@ func buildSearchRow() *tui.Node {
 			Prop("spatial_nav", true).
 			NavUp("tab_search").
 			NavDown("pkg_table").
-			OnSubmit("on_search_submit").
+			Key("Ctrl+P", "history").OnSubmit("on_search_submit").
 			OnChange("on_search_change"),
-		tui.Text("Enter: search now").FG(cCyan).Shrink(0),
+		tui.Input("local_filter", "Filter this list…").SetID("filter_box").Hidden(true).Grow(1).Color(cFg, cSurface).OnChange("filter_change").OnSubmit("filter_done").NavDown("pkg_table"),
+		tui.Text("/ Filter · f Scope").SetID("filter_hint").FG(cCyan).Shrink(0),
 	).Height(1).Shrink(0).Gap(1)
 }
 
@@ -134,17 +137,25 @@ func buildMainRow() *tui.Node {
 				OnSelect("on_pkg_select").
 				OnChange("on_pkg_change").
 				Keymap(map[string]string{
-					"1":     "mode_search",
-					"2":     "mode_updates",
-					"3":     "mode_installed",
-					"4":     "mode_orphans",
-					"Space": "toggle_mark",
-					"i":     "open_confirm_install",
-					"r":     "open_confirm_remove",
-					"u":     "open_confirm_upgrade",
-					"p":     "toggle_pkgbuild",
-					"/":     "focus_search",
-					"?":     "toggle_help",
+					"1":      "mode_search",
+					"2":      "mode_updates",
+					"3":      "mode_installed",
+					"4":      "mode_orphans",
+					"Space":  "toggle_mark",
+					"i":      "open_confirm_install",
+					"r":      "open_confirm_remove",
+					"u":      "open_confirm_upgrade",
+					"p":      "toggle_pkgbuild",
+					"/":      "filter",
+					"f":      "scope",
+					"l":      "show_files",
+					"e":      "keep",
+					"Ctrl+X": "remove_deps",
+					"y":      "copy_name",
+					"Alt+y":  "copy_install",
+					"Alt+w":  "copy_url",
+					"Alt+c":  "copy_details",
+					"?":      "toggle_help",
 				}),
 		).SetID("table_panel").Border(true).Grow(3),
 		tui.Panel(" Package Details ",
@@ -157,7 +168,7 @@ func buildMainRow() *tui.Node {
 						Color(cSurface, cGreen).
 						Bold(true).
 						Height(1),
-					tui.Button("F2 Upgrade", "open_confirm_upgrade_pkg").Filled().
+					tui.Button("F2 Upgrade", "open_confirm_install").Filled().
 						SetID("btn_upgrade_pkg").
 						NavLeft("pkg_table").
 						NavDown("btn_info").
@@ -212,7 +223,7 @@ func buildFooterRow() *tui.Node {
 			Prop("spans", []any{
 				span("Ctrl+F", cPrimary, true), span(" Search  ", cFg, false),
 				span("Space", cYellow, true), span(" Mark  ", cFg, false),
-				span("F4", cYellow, true), span(" Upgrade  ", cFg, false),
+				span("F4", cYellow, true), span(" System upgrade  ", cFg, false),
 				span("Ctrl+Q", cRed, true), span(" Quit", cFg, false),
 			}).Shrink(0),
 		tui.Text("Ready").SetID("status_msg").FG(cCyan),
@@ -226,7 +237,7 @@ func buildConfirmModal() *tui.Node {
 				SetID("confirm_action_text").
 				FG(cPrimary).
 				Bold(true),
-			tui.Text("Targets: ...").
+			tui.Viewport("").Grow(1).SoftWrap(true).
 				SetID("confirm_targets_text").
 				FG(cFg),
 			tui.Text(" 󰌆 Checking sudo status... ").
@@ -254,7 +265,7 @@ func buildConfirmModal() *tui.Node {
 					Color(cCyan, cSurface2).
 					Height(1),
 			).Height(1).Gap(1),
-			tui.Text("Notice: Operation will execute inside PAKU without dropping to CLI.").FG(cMuted),
+			tui.Text("Review the full transaction in the console before accepting.").FG(cMuted),
 			tui.Row(
 				tui.Button(" Cancel (Esc) ", "close_confirm_modal").
 					SetID("btn_modal_cancel").
@@ -277,7 +288,7 @@ func buildConfirmModal() *tui.Node {
 		Prop("left", "15%").
 		Prop("top", "20%").
 		Prop("width", "70%").
-		Height(15).
+		Height(18).
 		ZIndex(20).
 		Border(true).
 		Padding(1).
@@ -300,7 +311,7 @@ func buildOutputModal() *tui.Node {
 						Bold(true),
 				).Gap(1),
 				tui.Row(
-					tui.Button(" Stop (Esc) ", "cancel_exec").
+					tui.Button(" Stop (Esc ×2) ", "cancel_exec").
 						SetID("btn_output_cancel").
 						Color(cSurface, cRed).
 						Height(1),
@@ -329,8 +340,8 @@ func buildOutputModal() *tui.Node {
 					SetID("prompt_label").
 					FG(cYellow).
 					Bold(true),
-				tui.Input("exec_input_text", "Type y/n, password, or number and press Enter...").
-					SetID("exec_input").
+				tui.Input("exec_input_text", "Masked input · Enter to send").
+					SetID("exec_input").Echo("password").
 					OnSubmit("submit_exec_input").
 					Grow(1).
 					Height(1).

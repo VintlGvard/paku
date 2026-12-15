@@ -4,7 +4,7 @@ BIN = paku
 all: build
 
 build:
-	go build -o $(BIN) ./cmd/paku
+	CGO_ENABLED=0 go build -trimpath -o $(BIN) ./cmd/paku
 
 test:
 	go test -race -v ./...

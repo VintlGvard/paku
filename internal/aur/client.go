@@ -13,10 +13,16 @@ import (
 )
 
 type Package struct {
-	Name       string  `json:"Name"`
-	Version    string  `json:"Version"`
-	NumVotes   int     `json:"NumVotes"`
-	Popularity float64 `json:"Popularity"`
+	Description  string
+	Maintainer   string
+	PackageBase  string
+	URL          string
+	LastModified int64
+	OutOfDate    int64
+	Name         string  `json:"Name"`
+	Version      string  `json:"Version"`
+	NumVotes     int     `json:"NumVotes"`
+	Popularity   float64 `json:"Popularity"`
 }
 
 type response struct {

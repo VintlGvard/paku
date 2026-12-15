@@ -19,7 +19,7 @@ const (
 )
 
 const (
-	appVersion = "v1.2.0"
+	appVersion = "v1.3.0"
 
 	defaultInspectorText = "Select a package to preview\nits details here.\n\n" +
 		"↑ ↓    Browse packages\n" +
@@ -34,15 +34,25 @@ Navigation & Views:
   1 / F1:       Switch to Search View
   2:            Check for updates
   3:            Switch to Installed View (pacman -Q)
-  4:            Switch to Orphans View (pacman -Qtdq)
-  Ctrl+F / /:   Focus Search Input
+  4:            Switch to Orphans View (pacman -Qtd)
+  Ctrl+F:       Global search
+  /:            Filter current list, Esc clears
+  f:            Cycle Search / Installed filters
+  Ctrl+R:       Refresh data
+  Ctrl+P:       Recall submitted query in search box
   Escape:       Unfocus search / Close active modal
 
 Package Actions:
   Enter in list: Inspect selected package (Info)
   Space:        Toggle package mark (multi-select)
   F2:           Install selected or all marked packages
-  F3:           Remove selected or all marked packages
+  F3:           Remove selected or marked packages (-R)
+  Ctrl+X:       Also remove unused dependencies (-Rs)
+  Ctrl+D:       Clear all marks
+  e:            Keep dependency as explicitly installed
+  l:            List files of installed package
+  y / Alt+y:    Copy name / install command
+  Alt+w / Alt+c: Copy URL / inspector text
   F4 / Ctrl+U:  Full system upgrade (yay -Syu)
   F5:           View Package Info
   F6 / Ctrl+P:  View PKGBUILD with syntax/line numbers
@@ -52,7 +62,9 @@ Package Actions:
 
 General:
   ?:            Toggle this Help Cheatsheet
-  Ctrl+Q / Ctrl+C: Quit PAKU`
+  Ctrl+Q / Ctrl+C: Quit when idle
+  Esc twice: Interrupt a running transaction
+  Esc after completion: Close console`
 )
 
 func pakuTheme() tui.Theme {
