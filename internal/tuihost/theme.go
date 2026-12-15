@@ -33,11 +33,12 @@ Navigation & Views:
   Enter:        Search now and focus results
   1 / F1:       Switch to Search View
   2:            Check for updates
-  3:            Switch to Installed View (pacman -Q)
-  4:            Switch to Orphans View (pacman -Qtd)
+  3:            Switch to Installed View (pacman -Qi)
+  4:            Switch to Orphans View (pacman -Qtdi)
   Ctrl+F:       Global search
   /:            Filter current list, Esc clears
   f:            Cycle Search / Installed filters
+  c in Updates: Fresh check via checkupdates + yay
   Ctrl+R:       Refresh data
   Ctrl+P:       Recall submitted query in search box
   Escape:       Unfocus search / Close active modal
@@ -60,10 +61,21 @@ Package Actions:
   F8:           Clean package cache (yay -Sc)
   F9:           Remove orphan dependencies (yay -Yc)
 
+Inspector:
+  Enter / F5:   Focus package details
+  v:            Toggle raw metadata
+  [ / ]:        Choose a dependency
+  d:            Inspect chosen dependency
+  Backspace:    Return to parent package
+  / in PKGBUILD: Find text, Enter to submit
+  n / Alt+n:    Next / previous matching line
+  Esc:          Back to parent or package list
+
 General:
   ?:            Toggle this Help Cheatsheet
   Ctrl+Q / Ctrl+C: Quit when idle
   Esc twice: Interrupt a running transaction
+  F12 twice: Force stop only after 5s following interrupt
   Esc after completion: Close console`
 )
 

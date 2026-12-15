@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 1.3.0 development
 
+- Restore each tab's selection, scroll and filters. Use one pane on narrow terminals.
+- Browse dependencies, toggle raw package metadata and search inside PKGBUILDs.
+- Show installed sizes and estimate the size of visible orphans. Offer a fresh check via checkupdates.
+- Display measured progress when available and require explicit confirmation to force a stop after an interrupt.
+- Use typed package statuses and exercise read-only pacman and yay operations in Arch CI.
+
 - Rank package names, show descriptions and AUR metadata immediately, and identify partial search results.
 - Filter lists locally, refresh cached data, recall queries and copy package information.
 - Include dependencies and foreign packages in Installed. Show version direction with vercmp and split update versions into separate columns.

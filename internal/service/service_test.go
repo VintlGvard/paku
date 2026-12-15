@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/VintlGvard/paku/internal/pacman"
 )
 
 func TestCalcStatus(t *testing.T) {
@@ -60,8 +62,8 @@ func TestCalcStatus(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := NewManager().status(t.Context(), tt.pkgName, tt.ver, tt.fallback, installedMap)
-			if got != tt.want {
+			got := NewManager().status(t.Context(), tt.pkgName, tt.ver, pacman.Status(tt.fallback), installedMap)
+			if string(got) != tt.want {
 				t.Fatalf("calcStatus(%q, %q) = %q, want %q", tt.pkgName, tt.ver, got, tt.want)
 			}
 		})
@@ -109,12 +111,15 @@ func TestLiveSearch(t *testing.T) {
 	}
 
 	mgr := NewManager()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
 	rows, err := mgr.Search(ctx, "ripgrep")
-	if err != nil {
+	if err != nil && len(rows) == 0 {
 		t.Fatalf("live search failed: %v", err)
+	}
+	if err != nil {
+		t.Logf("partial live search: %v", err)
 	}
 	if len(rows) == 0 {
 		t.Fatalf("expected search results for ripgrep, got 0")

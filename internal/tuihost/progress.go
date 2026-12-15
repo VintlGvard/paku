@@ -142,6 +142,16 @@ func (t *execProgressTracker) processChunk(chunk string) progressUpdate {
 		}
 
 		switch {
+		case strings.Contains(line, "resolving dependencies") || strings.Contains(line, "looking for conflicting packages"):
+			t.downloadActive = false
+			out.hasStatus = true
+			out.statusText = "Resolving dependencies…"
+			out.statusFG = cCyan
+		case strings.Contains(line, "checking package integrity") || strings.Contains(line, "checking keys in keyring"):
+			t.downloadActive = false
+			out.hasStatus = true
+			out.statusText = "Verifying packages…"
+			out.statusFG = cCyan
 		case strings.Contains(line, "==> Starting build"):
 			t.downloadActive = false
 			out.hasStatus = true
@@ -234,7 +244,9 @@ func (t *execProgressTracker) processChunk(chunk string) progressUpdate {
 		out.percent = newP
 		out.progressChanged = true
 		out.hasStatus = true
-		out.statusText = fmt.Sprintf("Downloading: %.0f%%", newP*100)
+		if t.downloadActive {
+			out.statusText = fmt.Sprintf("Downloading: %.0f%%", newP*100)
+		}
 		out.statusFG = cCyan
 	}
 

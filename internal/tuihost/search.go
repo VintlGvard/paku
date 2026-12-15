@@ -15,13 +15,18 @@ func (r *Runner) switchToSearch(rt *tui.Runtime) {
 	if r.activeMode != "search" {
 		r.all = nil
 		r.visible = nil
-		r.clearResults(rt, defaultInspectorText)
 		rt.CancelTaskNamed(r.activeMode)
+		r.activate(rt, "search")
+		r.clearResults(rt, defaultInspectorText)
 	}
 	updateTabStyles(rt, "search")
-	r.activeMode = "search"
+
 	_ = rt.Patch("table_panel", map[string]any{"title": " Packages (Search) "})
-	_ = rt.SetFocus("search_box")
+	if r.filter != "" {
+		_ = rt.SetFocus("filter_box")
+	} else {
+		_ = rt.SetFocus("search_box")
+	}
 	setStatus(rt, "Search mode active. Type query...", "SEARCH", cPrimary)
 }
 
@@ -31,12 +36,18 @@ func (r *Runner) onSearchInput(rt *tui.Runtime, payload any, submit bool) {
 		return
 	}
 	if q == "" {
+		r.tabs["search"] = tabState{}
+		if r.activeMode == "search" {
+			r.selectedPkg, r.restore, r.filter, r.scope = "", "", "", ""
+		}
+		r.lastSearch = ""
 		r.resetListSelection(rt, "search", " Packages (Search) ", defaultInspectorText, "Ready", "READY", cGreen)
 		return
 	}
 	if r.activeMode != "search" {
-		r.resetFilter(rt)
 		r.switchToSearch(rt)
+		r.resetFilter(rt)
+		_ = rt.SetFocus("search_box")
 	}
 	if submit {
 		if len(r.history) == 0 || r.history[len(r.history)-1] != q {
@@ -47,7 +58,7 @@ func (r *Runner) onSearchInput(rt *tui.Runtime, payload any, submit bool) {
 		}
 		r.historyIndex = len(r.history)
 		r.startSearchTask(rt, q, 0)
-		_ = rt.SetFocus("pkg_table")
+		_ = rt.SetFocus(r.tableID())
 		return
 	}
 	delay := 250 * time.Millisecond
@@ -66,6 +77,8 @@ func (r *Runner) startSearchTask(rt *tui.Runtime, query string, delay time.Durat
 	if r.lastSearch != query {
 		r.pin = false
 		r.lastSearch = query
+		r.restore = ""
+		_ = rt.Patch(r.tableID(), map[string]any{"hidden": false})
 	}
 	r.searchID++
 	id := r.searchID
@@ -142,6 +155,7 @@ func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
 	if errMsg := payloadString(payload, "error", ""); errMsg != "" && !partial {
 		r.all = nil
 		r.visible = nil
+		r.restore = ""
 		r.clearResults(rt, "Search failed: "+errMsg)
 		setStatus(rt, "Search failed: "+errMsg, "ERROR", cRed)
 		return
@@ -162,6 +176,7 @@ func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
 	if !partial {
 		r.all = nil
 		r.visible = nil
+		r.restore = ""
 		r.clearResults(rt, "No packages found for query.")
 		setStatus(rt, "No packages found", "EMPTY", cMuted)
 	}

@@ -9,6 +9,40 @@ import (
 
 func (r *Runner) actions() map[string]tui.ActionHandler {
 	return map[string]tui.ActionHandler{
+		"dep_prev":        func(rt *tui.Runtime, _ any) error { r.moveDependency(rt, -1); return nil },
+		"dep_next":        func(rt *tui.Runtime, _ any) error { r.moveDependency(rt, 1); return nil },
+		"dep_open":        func(rt *tui.Runtime, _ any) error { r.followDependency(rt); return nil },
+		"dep_back":        func(rt *tui.Runtime, _ any) error { r.backDependency(rt); return nil },
+		"dependency_done": func(rt *tui.Runtime, p any) error { r.dependencyDone(rt, p); return nil },
+		"raw_info": func(rt *tui.Runtime, _ any) error {
+			if r.inspectMode == "info" && r.card.raw != "" {
+				r.rawInfo = !r.rawInfo
+				r.drawCard(rt)
+			}
+			return nil
+		},
+		"find_recipe": func(rt *tui.Runtime, _ any) error {
+			if r.recipe != "" {
+				_ = rt.Patch("find_box", map[string]any{"hidden": false})
+				_ = rt.SetFocus("find_box")
+			}
+			return nil
+		},
+		"find_submit": func(rt *tui.Runtime, p any) error {
+			r.findRecipe(rt, payloadString(p, "value", rt.String("recipe_find")))
+			_ = rt.Patch("find_box", map[string]any{"hidden": true})
+			_ = rt.SetFocus("inspector_viewport")
+			return nil
+		},
+		"next_hit": func(rt *tui.Runtime, _ any) error { r.stepHit(rt, 1); return nil },
+		"prev_hit": func(rt *tui.Runtime, _ any) error { r.stepHit(rt, -1); return nil },
+		"resize":   func(rt *tui.Runtime, _ any) error { r.resize(rt); return nil },
+		"fresh_updates": func(rt *tui.Runtime, _ any) error {
+			if r.activeMode == "updates" {
+				return r.checkUpdates(rt, true)
+			}
+			return nil
+		},
 		"refresh": func(rt *tui.Runtime, _ any) error { r.refresh(rt); return nil },
 		"clear_marks": func(rt *tui.Runtime, _ any) error {
 			clear(r.marked)
@@ -28,7 +62,7 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 			r.applyFilter(rt)
 			return nil
 		},
-		"filter_done": func(rt *tui.Runtime, _ any) error { return rt.SetFocus("pkg_table") },
+		"filter_done": func(rt *tui.Runtime, _ any) error { return rt.SetFocus(r.tableID()) },
 		"copy_name":   func(rt *tui.Runtime, _ any) error { r.copyText(rt, r.selectedPkg); return nil },
 		"copy_install": func(rt *tui.Runtime, _ any) error {
 			if r.selectedPkg != "" {
@@ -41,7 +75,13 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 			r.copyText(rt, cellText(rt.Node("inspector_viewport").Props["text"]))
 			return nil
 		},
-		"show_files": func(rt *tui.Runtime, _ any) error { r.showFiles(rt); return nil },
+		"show_files": func(rt *tui.Runtime, _ any) error {
+			r.showFiles(rt)
+			if r.inspectMode == "files" {
+				r.openInspector(rt)
+			}
+			return nil
+		},
 		"files_done": func(rt *tui.Runtime, p any) error {
 			if r.inspectMode == "files" && r.selectedPkg == payloadString(p, "name", "") {
 				_ = rt.Patch("inspector_viewport", map[string]any{"text": payloadString(p, "text", "")})
@@ -50,7 +90,7 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 		},
 		"remove_deps": func(rt *tui.Runtime, _ any) error { r.confirmSelection(rt, "-Rs"); return nil },
 		"keep": func(rt *tui.Runtime, _ any) error {
-			if r.selectedPkg != "" && (r.activeMode == "orphans" || r.current.Reason == "dependency") {
+			if len(r.parents) == 0 && r.selectedPkg != "" && (r.activeMode == "orphans" || r.current.Reason == "dependency") {
 				r.openConfirmDirect(rt, "Keep as explicitly installed", r.selectedPkg, []string{"yay", "-D", "--asexplicit", "--", r.selectedPkg})
 			} else {
 				setStatus(rt, "Select an installed dependency", "KEEP", cYellow)
@@ -71,7 +111,6 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 		},
 		"mode_search": func(rt *tui.Runtime, _ any) error {
 			r.switchToSearch(rt)
-			r.resetFilter(rt)
 			if q := strings.TrimSpace(rt.String("search_query")); q != "" {
 				r.startSearchTask(rt, q, 0)
 			} else if r.cfg.TestMode {
@@ -107,6 +146,7 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 		},
 		"on_pkg_select": func(rt *tui.Runtime, payload any) error {
 			r.onPkgEvent(rt, payload, 0)
+			r.openInspector(rt)
 			return nil
 		},
 		"on_pkg_change": func(rt *tui.Runtime, payload any) error {
@@ -119,10 +159,12 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 		},
 		"show_info": func(rt *tui.Runtime, _ any) error {
 			r.showInfo(rt)
+			r.openInspector(rt)
 			return nil
 		},
 		"toggle_pkgbuild": func(rt *tui.Runtime, _ any) error {
 			r.togglePKGBUILD(rt)
+			r.openInspector(rt)
 			return nil
 		},
 		"open_website": func(rt *tui.Runtime, _ any) error {
@@ -159,11 +201,29 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 			_ = rt.Set("sudo_password", "")
 			_ = rt.Patch("sudo_password_input", map[string]any{"text": ""})
 			_ = rt.Patch("confirm_modal", map[string]any{"hidden": true})
-			rt.Emit("focus", "pkg_table")
+			r.listFocus(rt)
 			return nil
 		},
 		"execute_confirmed_action": func(rt *tui.Runtime, payload any) error {
 			r.executeConfirmedAction(rt, payload)
+			return nil
+		},
+		"force_exec": func(rt *tui.Runtime, _ any) error {
+			if !r.execRunning.Load() || r.interrupted.IsZero() || time.Since(r.interrupted) < 5*time.Second {
+				return nil
+			}
+			msg := "May leave changes incomplete. F12 again to force stop"
+			if time.Now().After(r.forceUntil) {
+				r.forceUntil = time.Now().Add(4 * time.Second)
+			} else {
+				r.forceUntil = time.Time{}
+				if err := r.forceStop(); err != nil {
+					msg = err.Error()
+				} else {
+					msg = "Forced stop requested · waiting for exit"
+				}
+			}
+			_ = rt.Patch("exec_status_text", map[string]any{"text": msg, "fg": cRed})
 			return nil
 		},
 		"cancel_exec": func(rt *tui.Runtime, _ any) error {
@@ -175,8 +235,9 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 				_ = rt.Patch("exec_status_text", map[string]any{"text": "Stop? Press Esc again within 4s to interrupt", "fg": cYellow})
 			} else {
 				r.stopUntil = time.Time{}
+				r.interrupted = time.Now()
 				r.cancelActiveExec()
-				_ = rt.Patch("exec_status_text", map[string]any{"text": "Interrupt sent. Waiting for process…", "fg": cYellow})
+				_ = rt.Patch("exec_status_text", map[string]any{"text": "Interrupt sent · F12 after 5s for force stop", "fg": cYellow})
 			}
 			return nil
 		},
@@ -204,6 +265,8 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 			return nil
 		},
 		"focus_search": func(rt *tui.Runtime, _ any) error {
+			r.detailOpen = false
+			r.layoutPanels(rt)
 			if !isNodeHidden(rt, "filter_box") {
 				r.resetFilter(rt)
 				r.renderRows(rt)
@@ -212,11 +275,23 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 			return nil
 		},
 		"handle_escape": func(rt *tui.Runtime, _ any) error {
+			if rt.Focus() == "find_box" {
+				_ = rt.Patch("find_box", map[string]any{"hidden": true})
+				_ = rt.SetFocus("inspector_viewport")
+				return nil
+			}
+			if r.backDependency(rt) {
+				return nil
+			}
+			if r.detailOpen {
+				r.listFocus(rt)
+				return nil
+			}
 			if !isNodeHidden(rt, "filter_box") || r.scope != "" {
 				r.resetFilter(rt)
 				r.renderRows(rt)
 			}
-			_ = rt.SetFocus("pkg_table")
+			_ = rt.SetFocus(r.tableID())
 			return nil
 		},
 		"search_done": func(rt *tui.Runtime, payload any) error {

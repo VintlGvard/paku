@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/VintlGvard/LugoTUI/tui"
+	"github.com/VintlGvard/paku/internal/pacman"
 	"github.com/VintlGvard/paku/internal/service"
 	"github.com/gdamore/tcell/v2"
 )
@@ -23,6 +24,17 @@ type Config struct {
 }
 
 type Runner struct {
+	card             card
+	parents          []card
+	rawInfo          bool
+	recipe           string
+	hits             []int
+	hit              int
+	interrupted      time.Time
+	forceUntil       time.Time
+	tabs             map[string]tabState
+	restore          string
+	detailOpen       bool
 	mgr              *service.Manager
 	cfg              Config
 	mu               sync.Mutex
@@ -36,7 +48,7 @@ type Runner struct {
 	completedTargets []string
 	execRunning      atomic.Bool
 
-	marked         map[string]string
+	marked         map[string]pacman.Status
 	pendingCmd     []string
 	execLog        string
 	tracker        execProgressTracker
@@ -44,7 +56,7 @@ type Runner struct {
 	inspectMode    string
 	activeMode     string
 	selectedPkg    string
-	selectedStatus string
+	selectedStatus pacman.Status
 	pkgURL         string
 	forceInspect   bool
 	all, visible   []service.PackageRow
@@ -59,9 +71,9 @@ type Runner struct {
 
 func NewRunner(cfg Config) *Runner {
 	return &Runner{
-		mgr:         service.NewManager(),
+		tabs: make(map[string]tabState), mgr: service.NewManager(),
 		cfg:         cfg,
-		marked:      make(map[string]string),
+		marked:      make(map[string]pacman.Status),
 		inspectMode: "info",
 		activeMode:  "search",
 	}
@@ -102,6 +114,14 @@ func (r *Runner) Run() error {
 }
 
 func (r *Runner) filterInput(ev tcell.Event) tcell.Event {
+	if _, ok := ev.(*tcell.EventResize); ok {
+		r.mu.Lock()
+		p := r.program
+		r.mu.Unlock()
+		if p != nil {
+			_ = p.Post("resize", nil)
+		}
+	}
 	key, ok := ev.(*tcell.EventKey)
 	if !ok {
 		return ev
@@ -114,6 +134,7 @@ func (r *Runner) filterInput(ev tcell.Event) tcell.Event {
 }
 
 func (r *Runner) onReady(rt *tui.Runtime) {
+	r.layoutPanels(rt)
 	_ = rt.SetFocus("search_box")
 	switch r.cfg.InitialMode {
 	case "updates":
@@ -196,7 +217,7 @@ func (r *Runner) toggleHelp(rt *tui.Runtime) {
 		rt.Emit("focus", "btn_help_close")
 	} else {
 		_ = rt.Patch("help_modal", map[string]any{"hidden": true})
-		rt.Emit("focus", "pkg_table")
+		rt.Emit("focus", r.tableID())
 	}
 }
 

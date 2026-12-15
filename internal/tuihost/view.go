@@ -127,36 +127,7 @@ func buildSearchRow() *tui.Node {
 func buildMainRow() *tui.Node {
 	return tui.Row(
 		tui.Panel(" Packages (Search) ",
-			tui.Table(tableColumns(), nil).
-				SetID("pkg_table").
-				EmptyText("").
-				Grow(1).
-				Prop("spatial_nav", true).
-				NavUp("search_box").
-				NavRight("btn_install").
-				OnSelect("on_pkg_select").
-				OnChange("on_pkg_change").
-				Keymap(map[string]string{
-					"1":      "mode_search",
-					"2":      "mode_updates",
-					"3":      "mode_installed",
-					"4":      "mode_orphans",
-					"Space":  "toggle_mark",
-					"i":      "open_confirm_install",
-					"r":      "open_confirm_remove",
-					"u":      "open_confirm_upgrade",
-					"p":      "toggle_pkgbuild",
-					"/":      "filter",
-					"f":      "scope",
-					"l":      "show_files",
-					"e":      "keep",
-					"Ctrl+X": "remove_deps",
-					"y":      "copy_name",
-					"Alt+y":  "copy_install",
-					"Alt+w":  "copy_url",
-					"Alt+c":  "copy_details",
-					"?":      "toggle_help",
-				}),
+			packageTable("pkg_table"), packageTable("updates_table"), packageTable("installed_table"), packageTable("orphans_table"),
 		).SetID("table_panel").Border(true).Grow(3),
 		tui.Panel(" Package Details ",
 			tui.Column(
@@ -202,7 +173,10 @@ func buildMainRow() *tui.Node {
 						Color(cFg, cSurface1).
 						Height(1),
 				).Height(1).Shrink(0).Gap(1),
+				tui.Text("").SetID("dependency_hint").Hidden(true).Height(1).FG(cCyan),
+				tui.Input("recipe_find", "Find in PKGBUILD…").SetID("find_box").Hidden(true).Height(1).OnSubmit("find_submit"),
 				tui.Viewport(defaultInspectorText).
+					Keymap(map[string]string{"[": "dep_prev", "]": "dep_next", "d": "dep_open", "Backspace": "dep_back", "v": "raw_info", "/": "find_recipe", "n": "next_hit", "Alt+n": "prev_hit", "Alt+c": "copy_details", "Alt+w": "copy_url"}).
 					SetID("inspector_viewport").
 					Grow(1).
 					ShowLineNumbers(false).
@@ -381,7 +355,7 @@ func buildOutputModal() *tui.Node {
 		Padding(1).
 		Title(" 󰣇 Package Manager Console ").
 		BG(cSurface).
-		Key("F10", "cancel_exec")
+		Key("F10", "cancel_exec").Key("F12", "force_exec")
 }
 
 func buildHelpModal() *tui.Node {
@@ -417,4 +391,38 @@ func buildHelpModal() *tui.Node {
 		Padding(1).
 		Title(" 󰣇 PAKU Cheatsheet & Keymap ").
 		BG(cSurface)
+}
+
+func packageTable(id string) *tui.Node {
+	return tui.Table(tableColumns(), nil).
+		SetID(id).Hidden(id != "pkg_table").
+		EmptyText("").
+		Grow(1).
+		Prop("spatial_nav", true).
+		NavUp("search_box").
+		NavRight("btn_install").
+		OnSelect("on_pkg_select").
+		OnChange("on_pkg_change").
+		Keymap(map[string]string{
+			"1":      "mode_search",
+			"2":      "mode_updates",
+			"3":      "mode_installed",
+			"4":      "mode_orphans",
+			"Space":  "toggle_mark",
+			"i":      "open_confirm_install",
+			"r":      "open_confirm_remove",
+			"u":      "open_confirm_upgrade",
+			"p":      "toggle_pkgbuild",
+			"/":      "filter",
+			"c":      "fresh_updates",
+			"f":      "scope",
+			"l":      "show_files",
+			"e":      "keep",
+			"Ctrl+X": "remove_deps",
+			"y":      "copy_name",
+			"Alt+y":  "copy_install",
+			"Alt+w":  "copy_url",
+			"Alt+c":  "copy_details",
+			"?":      "toggle_help",
+		})
 }

@@ -17,7 +17,7 @@ import (
 func rowsToAny(rows []service.PackageRow) []any {
 	out := make([]any, len(rows))
 	for i, p := range rows {
-		out[i] = []string{p.Repo, p.Name, p.Ver, p.Status, p.Stats, p.Description, p.Installed, p.Reason, p.Metadata}
+		out[i] = []string{p.Repo, p.Name, p.Ver, string(p.Status), p.Stats, p.Description, p.Installed, p.Reason, p.Metadata, p.Size}
 	}
 	return out
 }
@@ -29,8 +29,11 @@ func decodeRows(rows []any) []service.PackageRow {
 		if !ok {
 			continue
 		}
-		p := service.PackageRow{Name: name, Repo: repo, Ver: ver, Status: status}
+		p := service.PackageRow{Name: name, Repo: repo, Ver: ver, Status: pacman.Status(status)}
 		if fields, ok := v.([]string); ok && len(fields) >= 9 {
+			if len(fields) > 9 {
+				p.Size = fields[9]
+			}
 			p.Stats, p.Description, p.Installed, p.Reason, p.Metadata = fields[4], fields[5], fields[6], fields[7], fields[8]
 		} else if fields, ok := v.([]any); ok && len(fields) >= 9 {
 			p.Stats = cellText(fields[4])
@@ -38,6 +41,9 @@ func decodeRows(rows []any) []service.PackageRow {
 			p.Installed = cellText(fields[6])
 			p.Reason = cellText(fields[7])
 			p.Metadata = cellText(fields[8])
+			if len(fields) > 9 {
+				p.Size = cellText(fields[9])
+			}
 		}
 		out = append(out, p)
 	}
@@ -46,6 +52,12 @@ func decodeRows(rows []any) []service.PackageRow {
 
 func (r *Runner) acceptRows(rt *tui.Runtime, rows []any) {
 	r.all = decodeRows(rows)
+	_ = rt.Patch(r.tableID(), map[string]any{"hidden": false})
+	if r.restore != "" {
+		r.pin = true
+		r.selectedPkg = r.restore
+		r.restore = ""
+	}
 	for _, p := range r.all {
 		if _, ok := r.marked[p.Name]; ok {
 			r.marked[p.Name] = p.Status
@@ -66,9 +78,9 @@ func matches(p service.PackageRow, scope, term string) bool {
 	case "explicit", "dependency":
 		return p.Reason == scope
 	case "installed":
-		return p.Installed != "" || p.Status == "installed"
+		return p.Status.IsInstalled()
 	case "available":
-		return p.Status == "-"
+		return p.Status == pacman.Available
 	}
 	return true
 }
@@ -83,7 +95,7 @@ func (r *Runner) renderRows(rt *tui.Runtime) {
 	}
 	// LugoTUI keeps a numeric cursor on ordinary rows. When a late AUR
 	// response arrives, keep the user's current package under that cursor.
-	index := max(0, min(rt.State("pkg_table").Selected, len(r.visible)-1))
+	index := max(0, min(rt.State(r.tableID()).Selected, len(r.visible)-1))
 	if r.pin && r.selectedPkg != "" {
 		for i, p := range r.visible {
 			if p.Name == r.selectedPkg && i != index {
@@ -108,7 +120,7 @@ func (r *Runner) renderRows(rt *tui.Runtime) {
 	case "installed":
 		cols[3] = col("Reason", 11)
 	case "orphans":
-		cols = cols[:3]
+		cols = append(cols[:3], col("Size", 12))
 	default:
 		if !compact {
 			cols = append(cols, col("Votes/Pop", 10))
@@ -117,14 +129,17 @@ func (r *Runner) renderRows(rt *tui.Runtime) {
 	if compact && r.activeMode != "updates" && r.activeMode != "orphans" {
 		cols = []any{cols[0], cols[1], cols[3]}
 	}
+	if r.activeMode == "installed" {
+		cols = append(cols, col("Size", 12))
+	}
 	data := make([]any, len(r.visible))
 	for i, p := range r.visible {
 		name := p.Name
 		if _, ok := r.marked[name]; ok {
 			name = "[x] " + name
 		}
-		state := p.Status
-		if state == "-" {
+		state := string(p.Status)
+		if p.Status == pacman.Available {
 			state = "available"
 		}
 		if r.activeMode == "installed" && p.Reason != "" {
@@ -134,16 +149,37 @@ func (r *Runner) renderRows(rt *tui.Runtime) {
 		case r.activeMode == "updates":
 			data[i] = []any{p.Repo, name, p.Installed, p.Ver}
 		case r.activeMode == "orphans":
-			data[i] = []any{p.Repo, name, p.Ver}
+			data[i] = []any{p.Repo, name, p.Ver, p.Size}
+		case compact && r.activeMode == "installed":
+			data[i] = []any{p.Repo, name, state, p.Size}
 		case compact:
 			data[i] = []any{p.Repo, name, state}
 		case r.activeMode == "installed":
-			data[i] = []any{p.Repo, name, p.Ver, state}
+			data[i] = []any{p.Repo, name, p.Ver, state, p.Size}
 		default:
 			data[i] = []any{p.Repo, name, p.Ver, state, p.Stats}
 		}
 	}
-	_ = rt.Patch("pkg_table", map[string]any{"rows": data, "columns": cols})
+	_ = rt.Patch(r.tableID(), map[string]any{"rows": data, "columns": cols})
+	r.filterHint(rt)
+	if r.activeMode == "orphans" {
+		var mb float64
+		known := 0
+		for _, p := range r.visible {
+			fields := strings.Fields(p.Size)
+			if len(fields) == 2 {
+				if value, ok := parseSizeMB(fields[0], fields[1]); ok {
+					mb += value
+					known++
+				}
+			}
+		}
+		title := " Orphans "
+		if known > 0 && known == len(data) {
+			title = fmt.Sprintf(" %d orphans · ~%.2f MiB installed ", known, mb)
+		}
+		_ = rt.Patch("table_panel", map[string]any{"title": title})
+	}
 	if len(data) == 0 {
 		r.clearResults(rt, "No matches")
 		return
@@ -172,11 +208,6 @@ func (r *Runner) cycleScope(rt *tui.Runtime) {
 func (r *Runner) applyFilter(rt *tui.Runtime) {
 	r.pin = false
 	r.renderRows(rt)
-	scope := r.scope
-	if scope == "" {
-		scope = "all"
-	}
-	_ = rt.Patch("filter_hint", map[string]any{"text": fmt.Sprintf("%s · %d/%d", scope, len(r.visible), len(r.all))})
 }
 
 func (r *Runner) resetFilter(rt *tui.Runtime) {
@@ -228,10 +259,14 @@ func (r *Runner) preview() string {
 
 func (r *Runner) showFiles(rt *tui.Runtime) {
 	name := r.selectedPkg
-	if name == "" || r.selectedStatus == "-" || r.selectedStatus == "unknown" {
+	if name == "" || !r.selectedStatus.IsInstalled() {
 		setStatus(rt, "Select an installed package", "FILES", cYellow)
 		return
 	}
+	if len(r.parents) > 0 {
+		return
+	}
+	r.resetDetails(rt)
 	rt.CancelTaskNamed("info")
 	rt.CancelTaskNamed("pkgbuild")
 	r.inspectMode = "files"

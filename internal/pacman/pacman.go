@@ -44,7 +44,8 @@ type PackageItem struct {
 	Repo        string
 	Name        string
 	Version     string
-	Status      string
+	Status      Status
+	Size        string
 	Stats       string
 }
 
@@ -107,14 +108,14 @@ func ParsePacmanSearch(raw string) []PackageItem {
 			continue
 		}
 		var pkg, version string
-		status := "-"
+		status := Available
 		for field := range strings.FieldsSeq(line) {
 			if pkg == "" {
 				pkg = field
 			} else if version == "" {
 				version = field
 			} else if strings.HasPrefix(field, "[installed") || strings.HasPrefix(field, "[установлен") {
-				status = "installed"
+				status = Installed
 				break
 			}
 		}
@@ -195,7 +196,7 @@ func ParsePacmanUpdates(raw string) []PackageItem {
 				Repo:      repo,
 				Name:      rawName,
 				Installed: parts[arrowIdx-1], Version: parts[arrowIdx+1],
-				Status: "pending",
+				Status: Update,
 				Stats:  stats,
 			})
 		}
@@ -203,12 +204,69 @@ func ParsePacmanUpdates(raw string) []PackageItem {
 	return items
 }
 
-func ListInstalled(ctx context.Context) ([]PackageItem, error) {
-	out, err := execCmd(ctx, "pacman", "-Q")
+// One query for the entire inventory, including sizes. Keep the compact
+// queries as a fallback for older or incomplete pacman output.
+func inventory(ctx context.Context, flag string) ([]PackageItem, error) {
+	out, err := execCmd(ctx, "pacman", flag, "--color=never")
 	if err != nil && !isEmptyQueryExit(err, out) {
 		return nil, err
 	}
-	items := ParsePacmanInstalled(out, "repo")
+	return parseInventory(out, flag), nil
+}
+
+func parseInventory(out, flag string) []PackageItem {
+	items := make([]PackageItem, 0, strings.Count(out, "\n\n")+1)
+	var p *PackageItem
+	for line := range strings.SplitSeq(out, "\n") {
+		if line == "" || line[0] == ' ' {
+			continue
+		}
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+		if key == "Name" {
+			items = append(items, PackageItem{Name: value, Repo: "repo", Status: Installed, Reason: "dependency"})
+			p = &items[len(items)-1]
+			if flag == "-Qtdi" {
+				p.Repo = "orphan"
+				p.Status = Orphan
+			}
+		}
+		if p == nil {
+			continue
+		}
+		switch key {
+		case "Version":
+			p.Version = value
+		case "Description":
+			p.Description = value
+		case "Installed Size":
+			p.Size = value
+		case "Install Reason":
+			if strings.HasPrefix(value, "Explicitly") {
+				p.Reason = "explicit"
+			}
+		}
+	}
+	return items
+}
+
+func ListInstalled(ctx context.Context) ([]PackageItem, error) {
+	items, err := inventory(ctx, "-Qi")
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	fallback := err != nil || len(items) == 0
+	if fallback {
+		out, err := execCmd(ctx, "pacman", "-Q")
+		if err != nil && !isEmptyQueryExit(err, out) {
+			return nil, err
+		}
+		items = ParsePacmanInstalled(out, "repo")
+	}
 	names := func(flag string) (map[string]bool, error) {
 		raw, err := execCmd(ctx, "pacman", flag)
 		if err != nil && !isEmptyQueryExit(err, raw) {
@@ -224,16 +282,21 @@ func ListInstalled(ctx context.Context) ([]PackageItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	explicit, err := names("-Qeq")
-	if err != nil {
-		return nil, err
+	var explicit map[string]bool
+	if fallback {
+		explicit, err = names("-Qeq")
+		if err != nil {
+			return nil, err
+		}
 	}
 	for i := range items {
 		p := &items[i]
 		if foreign[p.Name] {
 			p.Repo = "foreign"
 		}
-		p.Reason = "dependency"
+		if fallback {
+			p.Reason = "dependency"
+		}
 		if explicit[p.Name] {
 			p.Reason = "explicit"
 		}
@@ -253,7 +316,7 @@ func appendInstalled(items []PackageItem, raw, repo string) []PackageItem {
 				Repo:    repo,
 				Name:    name,
 				Version: strings.TrimSpace(ver),
-				Status:  "installed",
+				Status:  Installed,
 				Stats:   "-",
 			})
 		}
@@ -262,6 +325,9 @@ func appendInstalled(items []PackageItem, raw, repo string) []PackageItem {
 }
 
 func ListOrphans(ctx context.Context) ([]PackageItem, error) {
+	if items, err := inventory(ctx, "-Qtdi"); err == nil {
+		return items, nil
+	}
 	out, err := execCmd(ctx, "pacman", "-Qtd")
 	if err != nil && !isEmptyQueryExit(err, out) {
 		return nil, err
@@ -278,7 +344,7 @@ func ParsePacmanOrphans(raw string) []PackageItem {
 		}
 		name, ver, _ := strings.Cut(line, " ")
 		items = append(items, PackageItem{Repo: "orphan", Name: name, Version: ver, Reason: "dependency",
-			Status: "unneeded",
+			Status: Orphan,
 			Stats:  "-",
 		})
 	}
@@ -329,17 +395,45 @@ func Owner(ctx context.Context, path string) (string, error) {
 }
 
 // Compare uses pacman's version rules, including epoch and optional pkgrel.
-func Compare(ctx context.Context, local, available string) string {
+func Compare(ctx context.Context, local, available string) Status {
 	out, err := execCmd(ctx, "vercmp", local, available)
 	if err == nil {
 		switch strings.TrimSpace(out) {
 		case "-1":
-			return "update"
+			return Update
 		case "0":
-			return "installed"
+			return Installed
 		case "1":
-			return "local newer"
+			return LocalNewer
 		}
 	}
-	return "different"
+	return Different
+}
+
+// FreshUpdates uses checkupdates' separate database only on explicit request.
+func FreshUpdates(ctx context.Context) ([]PackageItem, bool, error) {
+	out, err := execCmd(ctx, "checkupdates")
+	var exit *exec.ExitError
+	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 2) {
+		return nil, false, fmt.Errorf("checkupdates (pacman-contrib): %w", err)
+	}
+	rows := ParsePacmanUpdates(out)
+	for i := range rows {
+		rows[i].Repo = "repo"
+	}
+	raw, err := execCmd(ctx, "yay", "-Qua", "--color=never")
+	if ctx.Err() != nil {
+		return nil, false, ctx.Err()
+	}
+	if err != nil && !isEmptyQueryExit(err, raw) {
+		return rows, true, nil
+	}
+	aur := ParsePacmanUpdates(raw)
+	if len(aur) == 0 && strings.TrimSpace(raw) != "" {
+		return rows, true, nil
+	}
+	for i := range aur {
+		aur[i].Repo = "aur"
+	}
+	return append(rows, aur...), false, nil
 }

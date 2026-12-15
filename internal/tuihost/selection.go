@@ -9,20 +9,15 @@ import (
 	"time"
 
 	"github.com/VintlGvard/LugoTUI/tui"
+	"github.com/VintlGvard/paku/internal/pacman"
 )
 
 func (r *Runner) updateActionButtons(rt *tui.Runtime) {
 	var install, upgrade, remove bool
-	classify := func(status string) {
-		switch status {
-		case "-":
-			install = true
-		case "update", "pending":
-			upgrade = true
-			remove = true
-		case "installed", "unneeded", "orphan", "local newer", "different":
-			remove = true
-		}
+	classify := func(status pacman.Status) {
+		install = install || status == pacman.Available
+		upgrade = upgrade || status == pacman.Update
+		remove = remove || status.IsInstalled()
 	}
 	if len(r.marked) > 0 {
 		for _, status := range r.marked {
@@ -30,6 +25,11 @@ func (r *Runner) updateActionButtons(rt *tui.Runtime) {
 		}
 	} else if r.selectedPkg != "" {
 		classify(r.selectedStatus)
+	}
+	if len(r.parents) > 0 {
+		install = false
+		upgrade = false
+		remove = false
 	}
 	next := "btn_info"
 	switch {
@@ -43,7 +43,7 @@ func (r *Runner) updateActionButtons(rt *tui.Runtime) {
 	_ = rt.Patch("btn_install", map[string]any{"hidden": !install})
 	_ = rt.Patch("btn_upgrade_pkg", map[string]any{"hidden": !upgrade || install})
 	_ = rt.Patch("btn_remove", map[string]any{"hidden": !remove})
-	_ = rt.Patch("pkg_table", map[string]any{"nav_right": next})
+	_ = rt.Patch(r.tableID(), map[string]any{"nav_right": next})
 	_ = rt.Patch("btn_info", map[string]any{"nav_up": next})
 }
 
@@ -66,7 +66,7 @@ func (r *Runner) updateMarkedStatus(rt *tui.Runtime) {
 	}
 }
 
-func (r *Runner) setSelectedStatus(rt *tui.Runtime, status string) {
+func (r *Runner) setSelectedStatus(rt *tui.Runtime, status pacman.Status) {
 	r.selectedStatus = status
 	r.updateActionButtons(rt)
 }
@@ -90,9 +90,13 @@ func (r *Runner) openConfirmInstall(rt *tui.Runtime) { r.confirmSelection(rt, "-
 func (r *Runner) openConfirmRemove(rt *tui.Runtime)  { r.confirmSelection(rt, "-R") }
 
 func (r *Runner) confirmSelection(rt *tui.Runtime, op string) {
+	if len(r.parents) > 0 {
+		setStatus(rt, "Return to the list before changing packages", "INFO", cYellow)
+		return
+	}
 	items := r.marked
 	if len(items) == 0 && r.selectedPkg != "" {
-		items = map[string]string{r.selectedPkg: r.selectedStatus}
+		items = map[string]pacman.Status{r.selectedPkg: r.selectedStatus}
 	}
 	var targets, skipped []string
 	upgrades := 0
@@ -100,12 +104,12 @@ func (r *Runner) confirmSelection(rt *tui.Runtime, op string) {
 		eligible := false
 		switch op {
 		case "-S":
-			eligible = status == "-" || status == "update" || status == "pending"
-			if status == "update" || status == "pending" {
+			eligible = status.CanInstall()
+			if status == pacman.Update {
 				upgrades++
 			}
 		case "-R", "-Rs":
-			eligible = status != "" && status != "-" && status != "unknown"
+			eligible = status.IsInstalled()
 		}
 		if eligible {
 			targets = append(targets, name)
@@ -229,6 +233,9 @@ func (r *Runner) executeConfirmedAction(rt *tui.Runtime, payload any) {
 		r.completedTargets = cmd[i+1:]
 	}
 	r.stopUntil = time.Time{}
+	r.interrupted = time.Time{}
+	r.forceUntil = time.Time{}
+	_ = rt.Patch("exec_progress", map[string]any{"hidden": true})
 	_ = rt.Patch("exec_prompt_bar", map[string]any{"hidden": false})
 	_ = rt.Patch("btn_output_close", map[string]any{"hidden": true})
 

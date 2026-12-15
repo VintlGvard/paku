@@ -22,7 +22,8 @@ type PackageRow struct {
 	Repo        string
 	Name        string
 	Ver         string
-	Status      string
+	Status      pacman.Status
+	Size        string
 	Stats       string
 }
 
@@ -70,23 +71,23 @@ func (m *Manager) getInstalledMap(ctx context.Context) map[string]string {
 	return nil
 }
 
-func (m *Manager) status(ctx context.Context, name, ver, fallback string, inst map[string]string) string {
-	if inst == nil && fallback == "-" {
-		return "unknown"
+func (m *Manager) status(ctx context.Context, name, ver string, fallback pacman.Status, inst map[string]string) pacman.Status {
+	if inst == nil && fallback == pacman.Available {
+		return pacman.Unknown
 	}
 	if instVer, ok := inst[name]; ok {
 		if ver != "" && instVer != "" && ver != instVer {
 			key := "cmp:" + instVer + " " + ver
 			if cached, ok := m.cache.Get(key); ok {
-				return cached.(string)
+				return cached.(pacman.Status)
 			}
 			result := pacman.Compare(ctx, instVer, ver)
-			if result != "different" {
+			if result != pacman.Different {
 				m.cache.Set(key, result)
 			}
 			return result
 		}
-		return "installed"
+		return pacman.Installed
 	}
 	return fallback
 }
@@ -212,7 +213,7 @@ func (m *Manager) appendAUR(ctx context.Context, rows []PackageRow, aurPkgs []au
 			Name:        p.Name,
 			Ver:         p.Version,
 			Description: p.Description, Installed: installedMap[p.Name], Metadata: aurSummary(p),
-			Status: m.status(ctx, p.Name, p.Version, "-", installedMap),
+			Status: m.status(ctx, p.Name, p.Version, pacman.Available, installedMap),
 			Stats:  stats,
 		})
 	}
@@ -291,7 +292,7 @@ func toRows(items []pacman.PackageItem) []PackageRow {
 	rows := make([]PackageRow, len(items))
 	for i, it := range items {
 		rows[i] = PackageRow{
-			Description: it.Description, Installed: it.Installed, Reason: it.Reason, Repo: it.Repo,
+			Size: it.Size, Description: it.Description, Installed: it.Installed, Reason: it.Reason, Repo: it.Repo,
 			Name:   it.Name,
 			Ver:    it.Version,
 			Status: it.Status,
@@ -388,4 +389,9 @@ func rank(rows []PackageRow, query string) {
 			slots[i], slots[j] = slots[j], slots[i]
 		}
 	}
+}
+
+func (m *Manager) FreshUpdates(ctx context.Context) ([]PackageRow, bool, error) {
+	items, partial, err := pacman.FreshUpdates(ctx)
+	return toRows(items), partial, err
 }

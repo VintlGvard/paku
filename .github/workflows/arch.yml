@@ -1,0 +1,41 @@
+name: Arch integration
+on:
+  push:
+    branches: [feature/paku-1.3.0]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 15
+    steps:
+      - name: Prepare disposable Arch environment
+        run: |
+          pacman -Syu --noconfirm --needed go git pacman-contrib
+          useradd -m tester
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build yay v12.6.0 and run read-only integration tests
+        run: |
+          mkdir -p /home/tester/paku
+          cp -r go.mod go.sum cmd internal /home/tester/paku/
+          chown -R tester:tester /home/tester/paku
+          runuser -u tester -- bash -eu <<'CHECK'
+          cd "$HOME"
+          git clone --quiet --depth=1 --branch v12.6.0 https://github.com/Jguer/yay.git
+          test "$(git -C yay rev-parse HEAD)" = ac83d3fb06ae2f1abfdf0e80c3deb1c4994a0dd2
+          make -C yay build
+          export PATH="$HOME/yay:$PATH"
+          cd paku
+          yay --version
+          pacman -Qi pacman
+          yay -Si -- coreutils
+          go test -count=1 -v -run 'TestLive|TestArch' ./internal/...
+          go run ./cmd/paku --check
+          CHECK

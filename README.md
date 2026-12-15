@@ -48,7 +48,9 @@ paku --tui -- test            # literal query
 
 One character searches repositories after 500 ms. Two characters also search AUR after 350 ms. Longer queries wait 250 ms. Exact names rank first, followed by prefixes, hyphenated components, other name matches and description matches. Repository results can appear while AUR is pending. A warning identifies incomplete results. Very large responses show a preview with a total count. Refine the query to see omitted matches.
 
-Installed includes dependencies. `foreign` means missing from the configured sync databases and does not establish AUR origin. Updates uses `yay -Qu` with a `pacman -Qu` fallback. This view does not refresh sync databases. An unknown source stays unknown. If version comparison is unavailable, differing versions are labelled `different`.
+Each tab remembers its filter, selected package and scroll position during the session. Below 90 columns, Enter opens the inspector in place of the list and Esc returns.
+
+Installed includes dependencies and shows installed sizes when available. Orphans estimates the combined installed size of visible rows when all sizes are known. Actual space reclaimed can differ, and F9 still targets all orphans. `foreign` means missing from the configured sync databases and does not establish AUR origin. Updates uses `yay -Qu` with a `pacman -Qu` fallback. Press c in Updates for a fresh repository check with optional `checkupdates` from `pacman-contrib` and an AUR check with yay. The repository check uses a separate database. An unknown source stays unknown. If version comparison is unavailable, differing versions are labelled `different`.
 
 ## Inspect and act
 
@@ -66,9 +68,11 @@ Installed includes dependencies. `foreign` means missing from the configured syn
 | Alt+w / Alt+c | Copy upstream URL / inspector content |
 | F8 / F9 | Clean cache / clean all orphans via yay |
 
+In the inspector, press v to toggle raw metadata. Use [ and ] to select a dependency, d to inspect it and Backspace to return. In a PKGBUILD, press /, type a term and press Enter. Use n and Alt+n to move between matching lines.
+
 Marks persist across tabs and take precedence over the cursor for batch installation and removal. Review the command and skipped packages before starting. Successful commands clear the submitted targets. Failure keeps the selection for review. Clipboard support depends on the system clipboard tools.
 
-PAKU leaves transaction questions to yay and pacman. Read their dependency and removal summaries before answering. The console masks typed responses. Press Esc twice within four seconds to request an interrupt. Wait for the process to finish before closing the console. Successful output remains available until dismissed.
+PAKU leaves transaction questions to yay and pacman. Read their dependency and removal summaries before answering. The console masks typed responses. Press Esc twice within four seconds to request an interrupt. If the process remains stuck after five seconds, pressing F12 twice forces it to stop. This can leave a transaction incomplete. Wait for the process to finish before closing the console. Successful output remains available until dismissed.
 
 ## Development
 

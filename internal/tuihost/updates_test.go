@@ -73,7 +73,7 @@ func TestDemoTabsAndInspector(t *testing.T) {
 		{"mode_installed", "neovim"},
 		{"mode_orphans", "libunwind"},
 		{"toggle_pkgbuild", "pkgname=libunwind"},
-		{"toggle_pkgbuild", "Name            : libunwind"},
+		{"toggle_pkgbuild", "libunwind  1.8.1-1"},
 	} {
 		if err := rt.Action(step.action, nil); err != nil {
 			t.Fatalf("%s: %v", step.action, err)
@@ -104,7 +104,7 @@ func TestPureGoViewLayoutAndFocus(t *testing.T) {
 		t.Fatalf("expected initial focus on search_box, got %q", focus)
 	}
 
-	tableNode := rt.Node("pkg_table")
+	tableNode := rt.Node(r.tableID())
 	if tableNode == nil {
 		t.Fatal("pkg_table node not found")
 	}
@@ -206,7 +206,7 @@ func TestUpdatesFlow(t *testing.T) {
 		t.Fatal("timed out waiting for updates_done task result")
 	}
 
-	tableNode := rt.Node("pkg_table")
+	tableNode := rt.Node(r.tableID())
 	if tableNode == nil {
 		t.Fatal("pkg_table node not found")
 	}

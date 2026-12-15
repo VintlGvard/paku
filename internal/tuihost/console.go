@@ -14,7 +14,7 @@ func (r *Runner) closeOutputModal(rt *tui.Runtime) {
 		return
 	}
 	_ = rt.Patch("output_modal", map[string]any{"hidden": true})
-	rt.Emit("focus", "pkg_table")
+	r.listFocus(rt)
 }
 
 func (r *Runner) submitExecInput(rt *tui.Runtime, payload any) {
@@ -30,7 +30,7 @@ func (r *Runner) onExecStart(rt *tui.Runtime, payload any) {
 	r.execLog = "$ " + cmd + "\n\n"
 	r.execRunning.Store(true)
 	r.tracker.reset()
-	_ = rt.Patch("exec_progress", map[string]any{"percent": 0.0})
+	_ = rt.Patch("exec_progress", map[string]any{"percent": 0.0, "hidden": true})
 	_ = rt.Patch("exec_output_viewport", map[string]any{"text": r.execLog})
 	_ = rt.Patch("exec_status_text", map[string]any{"text": "Running: " + cmd, "fg": cCyan})
 	_ = rt.Patch("exec_spinner", map[string]any{"hidden": false})
@@ -67,10 +67,12 @@ func (r *Runner) onExecChunk(rt *tui.Runtime, payload any) {
 	_ = rt.Patch("exec_output_viewport", map[string]any{"text": r.execLog})
 
 	upd := r.tracker.processChunk(chunk)
-	if upd.progressChanged {
-		_ = rt.Patch("exec_progress", map[string]any{"percent": upd.percent})
+	if !r.tracker.downloadActive && upd.hasStatus {
+		_ = rt.Patch("exec_progress", map[string]any{"hidden": true})
+	} else if upd.progressChanged {
+		_ = rt.Patch("exec_progress", map[string]any{"percent": upd.percent, "hidden": upd.percent == 0})
 	}
-	if upd.hasStatus && time.Now().After(r.stopUntil) {
+	if upd.hasStatus && time.Now().After(r.stopUntil) && r.interrupted.IsZero() {
 		_ = rt.Patch("exec_status_text", map[string]any{"text": upd.statusText, "fg": upd.statusFG})
 	}
 }
@@ -79,12 +81,15 @@ func (r *Runner) onExecProgress(rt *tui.Runtime, payload any) {
 	pct := payloadFloat(payload, "percent", 0)
 	if pct > r.tracker.progress {
 		r.tracker.progress = pct
-		_ = rt.Patch("exec_progress", map[string]any{"percent": pct})
+		_ = rt.Patch("exec_progress", map[string]any{"percent": pct, "hidden": false})
 	}
 }
 
 func (r *Runner) onExecDone(rt *tui.Runtime, payload any) {
-	code := int(payloadFloat(payload, "exitCode", 0))
+	code := int(payloadFloat(payload, "exitCode", 1))
+	if code != 0 {
+		_ = rt.Patch("exec_progress", map[string]any{"hidden": true})
+	}
 	r.tracker.active = false
 	r.tracker.downloadActive = false
 	r.execRunning.Store(false)
@@ -101,7 +106,7 @@ func (r *Runner) onExecDone(rt *tui.Runtime, payload any) {
 	_ = rt.Patch("btn_output_cancel", map[string]any{"hidden": true})
 	if code == 0 {
 		r.tracker.progress = 1.0
-		_ = rt.Patch("exec_progress", map[string]any{"percent": 1.0})
+		_ = rt.Patch("exec_progress", map[string]any{"percent": 1.0, "hidden": false})
 		_ = rt.Patch("exec_status_text", map[string]any{
 			"text": "✔ Operation completed · Esc to close",
 			"fg":   cGreen,

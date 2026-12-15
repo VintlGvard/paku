@@ -10,10 +10,11 @@ import (
 	"time"
 
 	"github.com/VintlGvard/LugoTUI/tui"
+	"github.com/VintlGvard/paku/internal/pacman"
 )
 
 func (r *Runner) onPkgEvent(rt *tui.Runtime, payload any, delay time.Duration) {
-	index := rt.State("pkg_table").Selected
+	index := rt.State(r.tableID()).Selected
 	if index < 0 || index >= len(r.visible) {
 		return
 	}
@@ -22,12 +23,13 @@ func (r *Runner) onPkgEvent(rt *tui.Runtime, payload any, delay time.Duration) {
 	r.inspectPkg(rt, r.current.Name, r.current.Status, delay)
 }
 
-func (r *Runner) inspectPkg(rt *tui.Runtime, pkgName, status string, delay time.Duration) {
+func (r *Runner) inspectPkg(rt *tui.Runtime, pkgName string, status pacman.Status, delay time.Duration) {
+	r.resetDetails(rt)
 	if pkgName == "" {
 		return
 	}
 	if status == "" {
-		status = "-"
+		status = pacman.Available
 	}
 	rt.CancelTaskNamed("pkgbuild")
 	rt.CancelTaskNamed("files")
@@ -97,6 +99,8 @@ func (r *Runner) showInfo(rt *tui.Runtime) {
 	if r.selectedPkg == "" {
 		return
 	}
+	r.resetDetails(rt)
+	r.updateActionButtons(rt)
 	rt.CancelTaskNamed("pkgbuild")
 	rt.CancelTaskNamed("files")
 	r.inspectMode = "info"
@@ -110,7 +114,11 @@ func (r *Runner) togglePKGBUILD(rt *tui.Runtime) {
 		setStatus(rt, "Select a package first", "WARN", cYellow)
 		return
 	}
+	if len(r.parents) > 0 {
+		return
+	}
 	if r.inspectMode != "pkgbuild" {
+		r.resetDetails(rt)
 		rt.CancelTaskNamed("files")
 		rt.CancelTaskNamed("info")
 		r.inspectMode = "pkgbuild"
@@ -158,8 +166,11 @@ func (r *Runner) onInfoDone(rt *tui.Runtime, payload any) {
 	if info == "" {
 		return
 	}
-	_ = rt.Patch("inspector_viewport", map[string]any{"text": r.preview() + info, "show_line_numbers": false})
-	r.pkgURL = payloadString(payload, "url", "")
+	r.card = parseCard(name, info, payloadString(payload, "url", ""))
+	if desc := r.current.Description; desc != "" && !strings.Contains(r.card.text, desc) {
+		r.card.text = desc + "\n" + r.card.text
+	}
+	r.drawCard(rt)
 }
 
 func (r *Runner) onPKGBUILDDone(rt *tui.Runtime, payload any) {
@@ -171,6 +182,8 @@ func (r *Runner) onPKGBUILDDone(rt *tui.Runtime, payload any) {
 	if pkgbuild == "" {
 		return
 	}
-	_ = rt.Patch("inspector_viewport", map[string]any{"text": pkgbuild, "show_line_numbers": true})
+	r.recipe = pkgbuild
+	_ = rt.Patch("inspector_viewport", map[string]any{"text": pkgbuild, "show_line_numbers": true, "soft_wrap": false})
+	_ = rt.Patch("inspector_panel", map[string]any{"title": " " + name + " (PKGBUILD) · / Find "})
 
 }

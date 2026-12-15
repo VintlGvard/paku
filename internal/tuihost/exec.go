@@ -109,6 +109,15 @@ func (r *Runner) cancelActiveExec() {
 	}
 }
 
+func (r *Runner) forceStop() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.activeRunning || r.activeCmd == nil || r.activeCmd.Process == nil {
+		return os.ErrProcessDone
+	}
+	return syscall.Kill(-r.activeCmd.Process.Pid, syscall.SIGKILL)
+}
+
 func normalizeExecArgs(args []string) []string {
 	head, tail := args, []string(nil)
 	if i := slices.Index(args, "--"); i >= 0 {

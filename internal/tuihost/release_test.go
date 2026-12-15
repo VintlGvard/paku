@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/VintlGvard/paku/internal/pacman"
 	"github.com/VintlGvard/paku/internal/service"
 	"github.com/gdamore/tcell/v2"
 )
@@ -16,7 +17,7 @@ func TestMixedMarks(t *testing.T) {
 	r := NewRunner(Config{TestMode: true})
 	rt := newTestRuntime(t, r)
 	defer rt.Close()
-	r.marked = map[string]string{"vim": "installed", "spotify": "-", "rg": "pending", "other": "local newer"}
+	r.marked = map[string]pacman.Status{"vim": "installed", "spotify": "-", "rg": pacman.Update, "other": "local newer"}
 	r.openConfirmInstall(rt)
 	if !slices.Equal(r.pendingCmd, []string{"yay", "-S", "--needed", "--color=never", "--", "rg", "spotify"}) {
 		t.Fatal(r.pendingCmd)
@@ -77,7 +78,7 @@ func TestFilterAndMarkIdentity(t *testing.T) {
 	if err := rt.Action("toggle_mark", nil); err != nil {
 		t.Fatal(err)
 	}
-	rows := rt.Node("pkg_table").Props["rows"].([]any)
+	rows := rt.Node(r.tableID()).Props["rows"].([]any)
 	if !strings.Contains(cellText(rows[0].([]any)[1]), "[x] neovim") || r.selectedPkg != "neovim" {
 		t.Fatal(rows[0])
 	}
@@ -109,10 +110,10 @@ func TestPartialSearchAndSelection(t *testing.T) {
 	rt := newTestRuntime(t, r)
 	defer rt.Close()
 	_ = rt.Set("search_query", "vim")
-	rows := []service.PackageRow{{Repo: "extra", Name: "neovim", Status: "installed", Description: "Editor"}}
+	rows := []service.PackageRow{{Repo: "extra", Name: "neovim", Status: pacman.Installed, Description: "Editor"}}
 	r.onSearchDone(rt, searchResults("vim", rows, true))
 	r.pin = true
-	rows = append([]service.PackageRow{{Repo: "aur", Name: "vim", Status: "-"}}, rows...)
+	rows = append([]service.PackageRow{{Repo: "aur", Name: "vim", Status: pacman.Available}}, rows...)
 	result := searchResults("vim", rows, false)
 	result["warning"] = "AUR unavailable: timeout"
 	r.onSearchDone(rt, result)
@@ -145,7 +146,7 @@ func TestCLIEntryPoints(t *testing.T) {
 func BenchmarkPreview(b *testing.B) {
 	rows := make([]service.PackageRow, 24000)
 	for i := range rows {
-		rows[i] = service.PackageRow{Repo: "extra", Name: "example-pkg", Ver: "1.2.3-1", Description: "Description of this package", Status: "installed"}
+		rows[i] = service.PackageRow{Repo: "extra", Name: "example-pkg", Ver: "1.2.3-1", Description: "Description of this package", Status: pacman.Installed}
 	}
 	b.ReportAllocs()
 	for b.Loop() {
@@ -219,12 +220,12 @@ func TestResponsiveTable(t *testing.T) {
 			}
 			rt.Layout(width, 30)
 			rt.Draw(screen, "")
-			table := rt.Node("pkg_table")
+			table := rt.Node(r.tableID())
 			rows := table.Props["rows"].([]any)
 			if len(rows) == 0 || len(rows[0].([]any)) != len(table.Props["columns"].([]any)) {
 				t.Fatal(width, tab, rows)
 			}
-			if r.selectedPkg != cellText(rows[rt.State("pkg_table").Selected].([]any)[1]) {
+			if r.selectedPkg != cellText(rows[rt.State(r.tableID()).Selected].([]any)[1]) {
 				t.Fatal(width, tab, r.selectedPkg)
 			}
 		}

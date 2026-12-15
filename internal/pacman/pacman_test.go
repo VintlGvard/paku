@@ -119,7 +119,7 @@ func TestParsePacmanUpdates(t *testing.T) {
 	if len(items) != 2 {
 		t.Fatalf("expected 2 updates, got %d: %+v", len(items), items)
 	}
-	if items[0].Repo != "core" || items[0].Name != "linux" || items[0].Installed != "6.8.1" || items[0].Version != "6.8.2" || items[0].Status != "pending" || items[0].Stats != "[ignored]" {
+	if items[0].Repo != "core" || items[0].Name != "linux" || items[0].Installed != "6.8.1" || items[0].Version != "6.8.2" || items[0].Status != Update || items[0].Stats != "[ignored]" {
 		t.Fatalf("unexpected first update item: %+v", items[0])
 	}
 	if items[1].Repo != "unknown" || items[1].Name != "paru-bin" || items[1].Installed != "2.0.1" || items[1].Version != "2.0.3" || items[1].Stats != "-" {
@@ -243,7 +243,7 @@ func TestVersionDirection(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(bin, "vercmp"), []byte("#!/bin/sh\necho "+output+"\n"), 0755); err != nil {
 			t.Fatal(err)
 		}
-		if got := Compare(t.Context(), "a", "b"); got != want {
+		if got := Compare(t.Context(), "a", "b"); string(got) != want {
 			t.Fatal(got)
 		}
 	}
@@ -253,8 +253,92 @@ func TestArchVersionRules(t *testing.T) {
 		t.Skip("requires Arch vercmp")
 	}
 	for _, tc := range [][3]string{{"2:1.0-1", "1:3.6-1", "local newer"}, {"1.5-1", "1.5", "installed"}, {"1.0-2", "1.0-3", "update"}} {
-		if got := Compare(t.Context(), tc[0], tc[1]); got != tc[2] {
+		if got := Compare(t.Context(), tc[0], tc[1]); string(got) != tc[2] {
 			t.Error(tc, got)
 		}
+	}
+}
+
+func TestDetailedInventoryAndFreshUpdates(t *testing.T) {
+	bin := t.TempDir()
+	write := func(name, script string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	write("pacman", `case "$1" in
+ -Qi|-Qtdi) printf 'Name : lib\nVersion : 2\nDescription : My package\nInstalled Size : 512 KiB\nInstall Reason : Explicitly installed\n';;
+ -Qmq) echo lib;;
+ *) exit 2;;
+ esac`)
+	rows, err := ListInstalled(t.Context())
+	if err != nil || len(rows) != 1 || rows[0].Size != "512 KiB" || rows[0].Reason != "explicit" || rows[0].Repo != "foreign" {
+		t.Fatal(rows, err)
+	}
+	rows, err = ListOrphans(t.Context())
+	if err != nil || len(rows) != 1 || rows[0].Size != "512 KiB" || rows[0].Status != Orphan {
+		t.Fatal(rows, err)
+	}
+	if _, _, err := FreshUpdates(t.Context()); err == nil {
+		t.Fatal("missing helper")
+	}
+	write("checkupdates", "echo 'foo 1 -> 2'")
+	write("yay", "exit 42")
+	rows, partial, err := FreshUpdates(t.Context())
+	if err != nil || !partial || len(rows) != 1 || rows[0].Repo != "repo" {
+		t.Fatal(rows, partial, err)
+	}
+	write("checkupdates", "exit 2")
+	write("yay", `[ "$1" = -Qua ] || exit 3
+ echo 'bar 3 -> 4'`)
+	rows, partial, err = FreshUpdates(t.Context())
+	if err != nil || partial || len(rows) != 1 || rows[0].Repo != "aur" {
+		t.Fatal(rows, partial, err)
+	}
+	write("checkupdates", "exit 1")
+	if _, _, err := FreshUpdates(t.Context()); err == nil {
+		t.Fatal("failure interpreted as empty")
+	}
+}
+
+func TestLiveArchInventory(t *testing.T) {
+	if testing.Short() {
+		t.Skip("live inventory")
+	}
+	if _, err := exec.LookPath("pacman"); err != nil {
+		t.Skip("pacman not installed")
+	}
+	ctx := t.Context()
+	rows, err := ListInstalled(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, p := range rows {
+		if p.Name == "pacman" && p.Size != "" && p.Version != "" && p.Description != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("pacman inventory lacks size or version")
+	}
+	if name, err := Owner(ctx, "/usr/bin/pacman"); err != nil || name != "pacman" {
+		t.Fatal(name, err)
+	}
+	if files, err := Files(ctx, "pacman"); err != nil || !strings.Contains(files, "/usr/bin/pacman") {
+		t.Fatal("missing pacman binary", err)
+	}
+	if _, err := ListOrphans(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func BenchmarkInventory(b *testing.B) {
+	raw := strings.Repeat("Name            : example\nVersion         : 1.0-1\nDescription     : Example package\nInstalled Size  : 34.00 MiB\nInstall Reason  : Explicitly installed\n\n", 4000)
+	b.ReportAllocs()
+	for b.Loop() {
+		parseInventory(raw, "-Qi")
 	}
 }
