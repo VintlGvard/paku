@@ -19,7 +19,7 @@ const (
 )
 
 const (
-	appVersion = "v1.1.0"
+	appVersion = "v1.2.0"
 
 	defaultInspectorText = "Select a package to preview\nits details here.\n\n" +
 		"↑ ↓    Browse packages\n" +

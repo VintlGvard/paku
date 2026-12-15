@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-15
+
+### Changed
+- Updated LugoTUI to `v0.5.0` and compacted tabs, action buttons, and keyboard hints for narrow terminals.
+- Live search now starts after 500 ms for one character, 350 ms for two, and 250 ms for longer queries. Enter searches immediately.
+- Searches that exceed the table size limit show up to 1,000 matches and the total count.
+
+### Fixed
+- Restored search from other tabs and prevented late errors from clearing newer results.
+- Kept package details and actions aligned with the highlighted row when results change.
+- Show repository updates from `pacman -Qu` when `yay` fails and indicate when AUR results are unavailable.
+- Fixed tab switching and package previews in demo mode.
+
 ## [1.1.0] - 2026-11-14
 
 ### Changed
