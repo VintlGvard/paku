@@ -15,6 +15,8 @@ func TestAURSearch(t *testing.T) {
 		case "/search/badjson":
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{not-json`))
+		case "/search/rpcerror":
+			_, _ = w.Write([]byte(`{"type":"error","error":"Too many results","results":[]}`))
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{
@@ -36,6 +38,8 @@ func TestAURSearch(t *testing.T) {
 		wantErr   bool
 	}{
 		{name: "short query (<2 chars)", query: "a", wantCount: 0, wantErr: false},
+		{name: "single unicode character", query: "я"},
+		{name: "RPC failure", query: "rpcerror", wantErr: true},
 		{name: "empty query", query: "  ", wantCount: 0, wantErr: false},
 		{name: "valid search", query: "test", wantCount: 1, wantErr: false},
 		{name: "server error 500", query: "error", wantCount: 0, wantErr: true},

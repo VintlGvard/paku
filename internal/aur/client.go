@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type Package struct {
@@ -20,6 +21,7 @@ type Package struct {
 
 type response struct {
 	Results []Package `json:"results"`
+	Error   string    `json:"error"`
 }
 
 type Client struct {
@@ -34,9 +36,13 @@ func NewClient() *Client {
 	}
 }
 
+func CanSearch(query string) bool {
+	return utf8.RuneCountInString(strings.TrimSpace(query)) >= 2
+}
+
 func (c *Client) Search(ctx context.Context, query string) ([]Package, error) {
 	query = strings.TrimSpace(query)
-	if len(query) < 2 {
+	if !CanSearch(query) {
 		return nil, nil
 	}
 	reqURL := fmt.Sprintf("%s/search/%s", c.baseURL, url.PathEscape(query))
@@ -57,6 +63,9 @@ func (c *Client) Search(ctx context.Context, query string) ([]Package, error) {
 	var data response
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&data); err != nil {
 		return nil, err
+	}
+	if data.Error != "" {
+		return nil, fmt.Errorf("aur rpc error: %s", data.Error)
 	}
 	return data.Results, nil
 }

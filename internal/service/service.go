@@ -89,82 +89,82 @@ func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func(
 		}
 	}
 
-	var (
-		wg           sync.WaitGroup
-		repoPkgs     []pacman.PackageItem
-		repoErr      error
-		aurPkgs      []aur.Package
-		aurErr       error
-		installedMap map[string]string
-	)
-
-	wg.Add(3)
+	installed := make(chan map[string]string, 1)
 	go func() {
-		defer wg.Done()
-		installedMap = m.getInstalledMap(ctx)
+		installed <- m.getInstalledMap(ctx)
 	}()
 
-	go func() {
-		defer wg.Done()
-		repoPkgs, repoErr = pacman.SearchRepo(ctx, query)
-		if ctx.Err() != nil {
-			return
-		}
-		if len(onRepoFound) > 0 && onRepoFound[0] != nil && len(repoPkgs) > 0 {
-			inst := m.getInstalledMap(ctx)
-			repoRows := make([]PackageRow, len(repoPkgs))
-			for i, p := range repoPkgs {
-				repoRows[i] = PackageRow{
-					Repo:   p.Repo,
-					Name:   p.Name,
-					Ver:    p.Version,
-					Status: calcStatus(p.Name, p.Version, p.Status, inst),
-					Stats:  "-",
-				}
-			}
-			onRepoFound[0](repoRows)
-		}
-	}()
-
-	go func() {
-		defer wg.Done()
-		aurPkgs, aurErr = m.aurClient.Search(ctx, query)
-	}()
-
-	wg.Wait()
-
+	var aurPkgs []aur.Package
+	var aurErr error
+	aurDone := make(chan struct{})
+	searchAUR := aur.CanSearch(query)
+	if searchAUR {
+		go func() {
+			defer close(aurDone)
+			aurPkgs, aurErr = m.aurClient.Search(ctx, query)
+		}()
+	} else {
+		close(aurDone)
+	}
+	repoPkgs, repoErr := pacman.SearchRepo(ctx, query)
+	installedMap := <-installed
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
+	}
+	rows := toRows(repoPkgs)
+	for i := range rows {
+		p := &rows[i]
+		p.Status = calcStatus(p.Name, p.Ver, p.Status, installedMap)
+	}
+	select {
+	case <-aurDone:
+	default:
+		if len(rows) > 0 && len(onRepoFound) > 0 && onRepoFound[0] != nil {
+			onRepoFound[0](rows)
+		}
+		<-aurDone
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if repoErr != nil && !searchAUR {
+		return nil, repoErr
 	}
 	if repoErr != nil && aurErr != nil {
 		return nil, fmt.Errorf("repo: %w; aur: %v", repoErr, aurErr)
 	}
+	if len(rows) == 0 && aurErr != nil {
+		return nil, aurErr
+	}
+	if len(aurPkgs) > 0 {
+		rows = appendAUR(rows, aurPkgs, installedMap)
+	}
+	const maxCachedRows = 1000
+	if repoErr == nil && aurErr == nil && installedMap != nil && len(rows) <= maxCachedRows {
+		m.cache.Set(cacheKey, rows)
+	}
+	return rows, nil
+}
 
+func appendAUR(rows []PackageRow, aurPkgs []aur.Package, installedMap map[string]string) []PackageRow {
 	slices.SortFunc(aurPkgs, func(a, b aur.Package) int {
 		return cmp.Compare(b.NumVotes, a.NumVotes)
 	})
 
-	seen := make(map[string]bool, len(repoPkgs))
-	rows := make([]PackageRow, 0, len(repoPkgs)+len(aurPkgs))
-
-	for _, p := range repoPkgs {
+	seen := make(map[string]bool, len(rows))
+	for _, p := range rows {
 		seen[p.Name] = true
-		rows = append(rows, PackageRow{
-			Repo:   p.Repo,
-			Name:   p.Name,
-			Ver:    p.Version,
-			Status: calcStatus(p.Name, p.Version, p.Status, installedMap),
-			Stats:  "-",
-		})
 	}
-
+	rows = slices.Grow(rows, len(aurPkgs))
 	for _, p := range aurPkgs {
 		if seen[p.Name] {
 			continue
 		}
-		stats := fmt.Sprintf("+%d", p.NumVotes)
+		var stats string
 		if p.Popularity > 0 {
 			stats = fmt.Sprintf("+%d %.1f", p.NumVotes, p.Popularity)
+		} else {
+			stats = fmt.Sprintf("+%d", p.NumVotes)
 		}
 		rows = append(rows, PackageRow{
 			Repo:   "aur",
@@ -175,10 +175,7 @@ func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func(
 		})
 	}
 
-	if repoErr == nil && aurErr == nil {
-		m.cache.Set(cacheKey, rows)
-	}
-	return rows, nil
+	return rows
 }
 
 func (m *Manager) GetDetails(ctx context.Context, name string) (PackageDetails, error) {
@@ -193,7 +190,7 @@ func (m *Manager) GetDetails(ctx context.Context, name string) (PackageDetails, 
 	if ctx.Err() != nil {
 		return PackageDetails{}, ctx.Err()
 	}
-	if err != nil && len(info) == 0 {
+	if err != nil {
 		return PackageDetails{}, err
 	}
 
@@ -211,9 +208,7 @@ func (m *Manager) GetDetails(ctx context.Context, name string) (PackageDetails, 
 		URL:  url,
 	}
 
-	if err == nil {
-		m.cache.Set(cacheKey, details)
-	}
+	m.cache.Set(cacheKey, details)
 	return details, nil
 }
 

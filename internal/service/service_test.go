@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -75,6 +77,21 @@ func TestServiceSearchCache(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].Name != "ripgrep" {
 		t.Fatalf("expected cached row, got: %+v", rows)
+	}
+}
+
+func TestSingleCharacterSearch(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\ncase \"$1\" in\n-Q) echo 'bash 1';;\n-Ss) echo 'core/bash 2';;\nesac\n"
+	if err := os.WriteFile(filepath.Join(bin, "pacman"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	rows, err := NewManager().Search(t.Context(), "a", func([]PackageRow) {
+		t.Error("redundant partial result without AUR search")
+	})
+	if err != nil || len(rows) != 1 || rows[0].Status != "update" {
+		t.Fatalf("unexpected results: %v, %v", rows, err)
 	}
 }
 
