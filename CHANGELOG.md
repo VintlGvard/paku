@@ -9,16 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.0] - 2026-12-15
 
+### Added
+- Live search starts after 500 ms for one character, 350 ms for two, and 250 ms for longer queries. Enter searches immediately.
+- A Linux x86-64 binary and SHA-256 checksum are available on GitHub Releases.
+
 ### Changed
 - Updated LugoTUI to `v0.5.0` and compacted tabs, action buttons, and keyboard hints for narrow terminals.
-- Live search now starts after 500 ms for one character, 350 ms for two, and 250 ms for longer queries. Enter searches immediately.
 - Searches that exceed the table size limit show up to 1,000 matches and the total count.
+- Reduced allocations when parsing package lists and command output. Reused repository results during AUR searches.
+- The cache now evicts the oldest entry at capacity and skips searches with more than 1,000 matches.
 
 ### Fixed
 - Restored search from other tabs and prevented late errors from clearing newer results.
 - Kept package details and actions aligned with the highlighted row when results change.
 - Show repository updates from `pacman -Qu` when `yay` fails and indicate when AUR results are unavailable.
 - Fixed tab switching and package previews in demo mode.
+- Prevented late inspector replies from replacing the active PKGBUILD or restoring a cleared selection.
+- Kept command diagnostics out of package lists and stopped caching AUR RPC errors as empty results.
 
 ## [1.1.0] - 2026-11-14
 

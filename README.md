@@ -4,19 +4,19 @@
 [![Arch Linux](https://img.shields.io/badge/Arch%20Linux-pacman%20%7C%20AUR-1793d1.svg?logo=arch-linux&logoColor=white)](https://archlinux.org)
 [![Powered by: LugoTUI](https://img.shields.io/badge/UI%20Engine-LugoTUI%20v0.5.0-89b4fa.svg)](https://github.com/VintlGvard/LugoTUI)
 
-**Blazing-fast Terminal UI and smart CLI proxy for Arch Linux pacman & yay powered by LugoTUI.**
+**A terminal package manager for Arch Linux, built with Go and [LugoTUI](https://github.com/VintlGvard/LugoTUI).**
 
-Stop waiting seconds for package queries. **PAKU** combines native concurrent Go execution (parallel repo searches + direct AUR RPC v5 over HTTP) with a reactive pure-Go declarative terminal interface built on **[LugoTUI](https://github.com/VintlGvard/LugoTUI)**. Transparently proxies standard `pacman` and `yay` CLI arguments while delivering instant interactive exploration, package inspection, and batch management.
+Search repositories and the AUR, inspect packages, and manage updates from one terminal. PAKU forwards package manager flags to `yay`.
 
 ---
 
 ## Why PAKU?
 
-* ⚡ **Progressive Concurrent Search:** Streams official Arch repository results in **~50ms** while fetching AUR via parallel RPC HTTP v5. 3–5x faster than plain `yay -Ss`.
+* ⚡ **Live Search:** One character searches repositories. From two characters onward, PAKU also queries the AUR in parallel. Repository matches appear while the AUR request is pending.
 * 🧠 **Smart Debounced Inspection:** Rapid table scrolling and mouse wheel navigation automatically debounces package lookups with zero network or I/O spam.
 * 🪟 **Live Package Inspector:** Instant preview of package details, dependencies, licenses, and raw `PKGBUILD` with syntax line numbers.
 * 🔄 **Transparent CLI Proxy:** Drop-in alias for `yay` and `pacman` (`paku -Syu`, `paku -S ripgrep`, `paku -Rns ...`). Non-interactive commands pass straight through.
-* 🛡️ **Interactive Pseudo-Terminal (PTY):** Runs package installations and removals in an embedded pseudo-terminal with live streaming, password handling, and clean rollback.
+* 🛡️ **Interactive Pseudo-Terminal (PTY):** Follow installation and removal progress and respond to prompts in the terminal.
 * 📦 **Zero CGO, 100% Pure Go:** Statically compiled pure-Go application using LugoTUI's Go View Builder DSL (`CGO_ENABLED=0`).
 * 🎯 **Dynamic Actions & Batch Operations:** Context-aware buttons (Install / Remove / Upgrade), multi-selection (`Space`), and instant modal confirmations.
 
@@ -26,7 +26,15 @@ Stop waiting seconds for package queries. **PAKU** combines native concurrent Go
 
 ### Installation
 
-Requires **Go 1.27+** and Arch Linux with `pacman` (and optionally `yay` for AUR builds):
+On Arch Linux, PAKU uses `pacman` for repository queries and `yay` for package operations, PKGBUILD previews, and CLI forwarding.
+
+For Linux x86-64, download `paku-linux-amd64` and `SHA256SUMS` from [GitHub Releases](https://github.com/VintlGvard/paku/releases/latest). In the download directory, run:
+
+```sh
+sha256sum -c SHA256SUMS && install -Dm755 paku-linux-amd64 ~/.local/bin/paku
+```
+
+To build from source, use **Go 1.27.1+** and `make`:
 
 ```sh
 # Clone and install to ~/.local/bin/paku
@@ -43,7 +51,7 @@ Ensure `~/.local/bin` is in your `$PATH`.
 paku                 # Launch interactive TUI
 paku ripgrep         # Launch TUI with preloaded search query
 
-# Transparent CLI proxying (passes directly to yay/pacman):
+# Transparent CLI proxying (passes directly to yay):
 paku -Syu            # Full system upgrade
 paku -S neovim       # Install a package
 paku -Rns alacritty  # Remove package with unneeded dependencies
