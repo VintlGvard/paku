@@ -92,15 +92,28 @@ func (r *Runner) startSearchTask(rt *tui.Runtime, query string, delay time.Durat
 			_ = r.loadTestRows(rt)
 			return
 		}
-		setStatus(rt, "Loading repository catalog…", "LOADING", cCyan)
+		setStatus(rt, "Loading repositories and AUR index…", "LOADING", cCyan)
 	}
 	_, err := rt.StartTaskDebounced("search", delay, "search_done", func(ctx context.Context) (map[string]any, error) {
 		if query == "" {
 			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
 			result := map[string]any{"query": "", "request": fmt.Sprint(id), "catalog": true}
-			if _, err := r.mgr.Search(ctx, ""); err != nil {
-				result["error"] = err.Error()
+			rows, err := r.mgr.Search(ctx, "", func(repo []service.PackageRow) {
+				if ctx.Err() != nil {
+					return
+				}
+				preview := searchResults("", repo[:min(len(repo), catalogPageSize)], true)
+				preview["request"] = fmt.Sprint(id)
+				preview["count"] = len(repo)
+				r.sendAction("search_done", preview)
+			})
+			if err != nil {
+				if len(rows) == 0 {
+					result["error"] = err.Error()
+				} else {
+					result["warning"] = err.Error()
+				}
 			}
 			return result, nil
 		}
@@ -146,7 +159,7 @@ func searchResults(query string, rows []service.PackageRow, partial bool) map[st
 	total := len(rows)
 	size := 0
 	for i, row := range rows {
-		size += len(`["","","","",""],`) + len(row.Repo) + len(row.Name) + len(row.Ver) + len(row.Status) + len(row.Stats) + len(row.Description) + len(row.Installed) + len(row.Reason) + len(row.Metadata) + 12
+		size += len(`["","","","",""],`) + len(row.Repo) + len(row.Name) + len(row.Ver) + len(row.Status) + len(row.Stats) + len(row.Description) + len(row.Installed) + len(row.Reason) + len(row.Metadata) + len(row.URL) + 16
 		if size > tableBudgetBytes {
 			rows = rows[:min(previewLimit, i)]
 			break
@@ -198,6 +211,10 @@ func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
 			return
 		}
 		r.acceptPackages(rt, catalog, true)
+		if warning := payloadString(payload, "warning", ""); warning != "" {
+			setStatus(rt, warning, "PARTIAL", cYellow)
+			return
+		}
 		setStatus(rt, fmt.Sprintf("%d packages · Type to search repos and AUR", len(catalog)), "READY", cGreen)
 		return
 	}
@@ -207,6 +224,8 @@ func (r *Runner) onSearchDone(rt *tui.Runtime, payload any) {
 		if warning := payloadString(payload, "warning", ""); warning != "" {
 			_ = rt.Patch("table_panel", map[string]any{"title": " " + strings.SplitN(warning, ":", 2)[0] + " "})
 			setStatus(rt, warning, "PARTIAL", cYellow)
+		} else if partial && query == "" {
+			setStatus(rt, fmt.Sprintf("%d repo packages · loading AUR index…", total), "LOADING", cCyan)
 		} else if partial {
 			setStatus(rt, fmt.Sprintf("%d repo · searching AUR", count), "SEARCHING", cCyan)
 		} else {

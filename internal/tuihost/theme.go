@@ -31,7 +31,7 @@ const (
 Navigation & Views:
   Start typing to search automatically.
   Enter:        Search now and focus results
-  [ / ]:        Previous / next repository page
+  [ / ]:        Previous / next catalog page
   1 / F1:       Switch to Search View
   2:            Check for updates
   3:            Switch to Installed View (pacman -Qi)

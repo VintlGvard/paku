@@ -38,6 +38,15 @@ func (r *Runner) inspectPkg(rt *tui.Runtime, pkgName string, status pacman.Statu
 	r.setSelectedStatus(rt, status)
 	r.inspectMode = "info"
 	_ = rt.Patch("inspector_panel", map[string]any{"title": " " + pkgName + " (Info) "})
+	if r.current.Repo == "aur" && r.current.Metadata != "" && !r.cfg.TestMode {
+		rt.CancelTaskNamed("info")
+		p := r.current
+		info := fmt.Sprintf("Name: %s\nVersion: %s\nRepository: aur\nDescription: %s\nURL: %s\n", p.Name, p.Ver, p.Description, p.URL)
+		r.card = parseCard(p.Name, info, p.URL)
+		r.card.text += "\nF5 · Fetch full details via yay"
+		r.drawCard(rt)
+		return
+	}
 	_ = rt.Patch("inspector_viewport", map[string]any{"text": r.preview() + "Loading details…", "show_line_numbers": false})
 
 	r.startFetchInfoTask(rt, pkgName, delay)

@@ -15,6 +15,7 @@ import (
 )
 
 type PackageRow struct {
+	URL         string
 	Description string
 	Installed   string
 	Reason      string
@@ -34,9 +35,14 @@ type PackageDetails struct {
 }
 
 type Manager struct {
+	index     *aur.Index
 	aurClient *aur.Client
 	cache     *cache.Store
 	instMu    sync.Mutex
+}
+
+func (m *Manager) EnableIndex(ctx context.Context) {
+	m.index = aur.NewIndex(ctx)
 }
 
 func NewManager() *Manager {
@@ -98,8 +104,13 @@ func (m *Manager) status(ctx context.Context, name, ver string, fallback pacman.
 
 func (m *Manager) CachedCatalog() []PackageRow {
 	value, _ := m.cache.Get("search:")
-	rows, _ := value.([]PackageRow)
-	return rows
+	catalog, _ := value.(catalogResult)
+	return catalog.rows
+}
+
+type catalogResult struct {
+	rows    []PackageRow
+	warning error
 }
 
 func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func([]PackageRow)) ([]PackageRow, error) {
@@ -110,6 +121,9 @@ func (m *Manager) SearchWithDelay(ctx context.Context, query string, aurDelay ti
 	query = strings.TrimSpace(query)
 	cacheKey := "search:" + strings.ToLower(query)
 	if val, ok := m.cache.Get(cacheKey); ok {
+		if catalog, ok := val.(catalogResult); ok {
+			return catalog.rows, catalog.warning
+		}
 		if rows, ok := val.([]PackageRow); ok {
 			return rows, nil
 		}
@@ -123,10 +137,16 @@ func (m *Manager) SearchWithDelay(ctx context.Context, query string, aurDelay ti
 	var aurPkgs []aur.Package
 	var aurErr error
 	aurDone := make(chan struct{})
-	searchAUR := aur.CanSearch(query)
+	searchAUR := aur.CanSearch(query) || query == "" && m.index != nil
 	if searchAUR {
 		go func() {
 			defer close(aurDone)
+			if m.index != nil {
+				aurPkgs, aurErr = m.index.Search(ctx, query)
+				if aurPkgs != nil || aurErr == nil || query == "" {
+					return
+				}
+			}
 			if aurDelay > 0 && m.aurClient.RateLimit() == nil {
 				select {
 				case <-ctx.Done():
@@ -170,7 +190,9 @@ func (m *Manager) SearchWithDelay(ctx context.Context, query string, aurDelay ti
 	case <-aurDone:
 	default:
 		if len(rows) > 0 && len(onRepoFound) > 0 && onRepoFound[0] != nil {
-			rank(rows, query)
+			if query != "" {
+				rank(rows, query)
+			}
 			ranked = true
 			onRepoFound[0](rows)
 		}
@@ -182,14 +204,17 @@ func (m *Manager) SearchWithDelay(ctx context.Context, query string, aurDelay ti
 	if repoErr != nil && !searchAUR {
 		return nil, repoErr
 	}
-	if repoErr != nil && aurErr != nil {
+	if repoErr != nil && aurErr != nil && len(aurPkgs) == 0 {
 		return nil, fmt.Errorf("repo: %w; aur: %v", repoErr, aurErr)
 	}
-	if len(rows) == 0 && aurErr != nil {
+	if len(rows) == 0 && aurErr != nil && len(aurPkgs) == 0 {
 		return nil, aurErr
 	}
 	if len(aurPkgs) > 0 {
-		rows = m.appendAUR(ctx, rows, aurPkgs, installedMap)
+		rows = m.appendAUR(ctx, rows, aurPkgs, installedMap, query == "")
+		if query == "" {
+			slices.SortFunc(rows, func(a, b PackageRow) int { return cmp.Compare(a.Name, b.Name) })
+		}
 	}
 	if query != "" && (!ranked || len(aurPkgs) > 0) {
 		rank(rows, query)
@@ -197,26 +222,31 @@ func (m *Manager) SearchWithDelay(ctx context.Context, query string, aurDelay ti
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	var warning error
 	if repoErr != nil {
-		return rows, fmt.Errorf("Repositories unavailable: %w", repoErr)
-	}
-	if aurErr != nil {
-		return rows, fmt.Errorf("AUR unavailable: %w", aurErr)
-	}
-	if installedMap == nil {
-		return rows, fmt.Errorf("Installed package list unavailable")
+		warning = fmt.Errorf("Repositories unavailable: %w", repoErr)
+	} else if aurErr != nil && aurPkgs != nil {
+		warning = aurErr
+	} else if aurErr != nil {
+		warning = fmt.Errorf("AUR unavailable: %w", aurErr)
+	} else if installedMap == nil {
+		warning = fmt.Errorf("Installed package list unavailable")
 	}
 	const maxCachedRows = 1000
-	if query == "" || len(rows) <= maxCachedRows {
+	if query == "" {
+		m.cache.Set(cacheKey, catalogResult{rows, warning})
+	} else if warning == nil && len(rows) <= maxCachedRows {
 		m.cache.Set(cacheKey, rows)
 	}
-	return rows, nil
+	return rows, warning
 }
 
-func (m *Manager) appendAUR(ctx context.Context, rows []PackageRow, aurPkgs []aur.Package, installedMap map[string]string) []PackageRow {
-	slices.SortFunc(aurPkgs, func(a, b aur.Package) int {
-		return cmp.Compare(b.NumVotes, a.NumVotes)
-	})
+func (m *Manager) appendAUR(ctx context.Context, rows []PackageRow, aurPkgs []aur.Package, installedMap map[string]string, catalog bool) []PackageRow {
+	if !catalog {
+		slices.SortFunc(aurPkgs, func(a, b aur.Package) int {
+			return cmp.Compare(b.NumVotes, a.NumVotes)
+		})
+	}
 
 	seen := make(map[string]bool, len(rows))
 	for _, p := range rows {
@@ -241,7 +271,7 @@ func (m *Manager) appendAUR(ctx context.Context, rows []PackageRow, aurPkgs []au
 			Repo:        "aur",
 			Name:        p.Name,
 			Ver:         p.Version,
-			Description: p.Description, Installed: installedMap[p.Name], Metadata: aurSummary(p),
+			Description: p.Description, Installed: installedMap[p.Name], Metadata: aurSummary(p), URL: p.URL,
 			Status: m.status(ctx, p.Name, p.Version, pacman.Available, installedMap),
 			Stats:  stats,
 		})

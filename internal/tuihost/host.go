@@ -83,6 +83,11 @@ func NewRunner(cfg Config) *Runner {
 }
 
 func (r *Runner) Run() error {
+	if !r.cfg.TestMode && !r.cfg.CheckOnly {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		r.mgr.EnableIndex(ctx)
+	}
 	opts := []tui.Option{
 		tui.WithView(buildRootView()),
 		tui.WithInitialData(map[string]any{

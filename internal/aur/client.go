@@ -92,6 +92,7 @@ func (c *Client) Search(ctx context.Context, query string) ([]Package, error) {
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("User-Agent", "PAKU/1.3.0")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, err

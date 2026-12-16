@@ -35,7 +35,7 @@ paku --tui -- test            # literal query
 | Key | Action |
 |---|---|
 | Ctrl+F | Global search across repositories and AUR |
-| [ / ] in table | Previous / next repository page |
+| [ / ] in table | Previous / next catalog page |
 | Enter | Submit search immediately or inspect a table row |
 | ↑ ↓ / j k | Browse results |
 | 1–4 in table or Alt+1–4 | Search, Updates, Installed, Orphans |
@@ -47,13 +47,15 @@ paku --tui -- test            # literal query
 | ? | Show help |
 | Ctrl+Q / Ctrl+C | Quit while idle |
 
-With an empty search, PAKU lists packages from the local sync databases alphabetically, 200 per page. The first configured repository wins when names overlap. Press Enter to browse, then `[` or `]` to change pages. `/` filters the whole catalog. Clear the query to return to the catalog.
+With an empty search, PAKU lists repository and AUR packages alphabetically, 200 per page. The first configured repository wins when names overlap. Press Enter to browse, then `[` or `]` to change pages. `/` filters the whole catalog. Clear the query to return to the catalog.
 
 In Updates, Installed and Orphans, the input filters only that tab. Press `/` from the table to focus it, Enter to browse matches, or Esc to clear. Ctrl+F switches to global search. Filtering does not limit a full system upgrade (F4) or orphan cleanup (F9).
 
-Repository search waits 500 ms for one character, 350 ms for two and 250 ms for longer queries. AUR search starts after 900 ms of inactivity with at least two characters. Enter skips the delay. Exact names rank first, followed by prefixes, hyphenated components, other name matches and description matches. Repository results can appear while AUR is pending. A warning identifies incomplete results. Very large responses show a preview with a total count. Refine the query to see omitted matches.
+Search waits 500 ms for one character (repositories only), 350 ms for two and 250 ms for longer queries. Enter skips the delay. Exact names rank first, followed by prefixes, hyphenated components, other name matches and description matches. Repository results can appear while AUR is pending. A warning identifies incomplete results. Very large responses show a preview with a total count. Refine the query to see omitted matches.
 
-After an AUR rate limit (HTTP 429), PAKU pauses AUR searches and read-only yay queries in the current session for the server's `Retry-After` interval or five minutes by default. Local repository searches and filters still work. Ctrl+R clears cached data but respects the pause. Retry manually after the displayed time.
+On first use PAKU downloads the [AUR metadata archive](https://aur.archlinux.org/packages-meta-v1.json.gz) (about 11 MB) and stores it in `$XDG_CACHE_HOME/paku/aur-v1.cache` (normally `~/.cache/paku/aur-v1.cache`). Searches and AUR previews use this local index. Press F5 for full details via yay. After four hours PAKU checks for changes on demand using the server's ETag. If refresh fails, the previous index stays available with a warning. Without a usable index, the catalog lists repositories and typed queries fall back to AUR RPC after 900 ms of inactivity or immediately on Enter.
+
+After an AUR RPC rate limit (HTTP 429), PAKU pauses RPC searches and read-only yay queries in the current session for the server's `Retry-After` interval or five minutes by default. Indexed searches and local filters still work. Ctrl+R clears query results but respects the pause and the archive refresh interval.
 
 Each tab remembers its filter, selected package and scroll position during the session. Below 90 columns, Enter opens the inspector in place of the list and Esc returns.
 

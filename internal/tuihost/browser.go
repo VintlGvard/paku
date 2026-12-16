@@ -17,7 +17,7 @@ import (
 func rowsToAny(rows []service.PackageRow) []any {
 	out := make([]any, len(rows))
 	for i, p := range rows {
-		out[i] = []string{p.Repo, p.Name, p.Ver, string(p.Status), p.Stats, p.Description, p.Installed, p.Reason, p.Metadata, p.Size}
+		out[i] = []string{p.Repo, p.Name, p.Ver, string(p.Status), p.Stats, p.Description, p.Installed, p.Reason, p.Metadata, p.Size, p.URL}
 	}
 	return out
 }
@@ -31,11 +31,17 @@ func decodeRows(rows []any) []service.PackageRow {
 		}
 		p := service.PackageRow{Name: name, Repo: repo, Ver: ver, Status: pacman.Status(status)}
 		if fields, ok := v.([]string); ok && len(fields) >= 9 {
+			if len(fields) > 10 {
+				p.URL = fields[10]
+			}
 			if len(fields) > 9 {
 				p.Size = fields[9]
 			}
 			p.Stats, p.Description, p.Installed, p.Reason, p.Metadata = fields[4], fields[5], fields[6], fields[7], fields[8]
 		} else if fields, ok := v.([]any); ok && len(fields) >= 9 {
+			if len(fields) > 10 {
+				p.URL = cellText(fields[10])
+			}
 			p.Stats = cellText(fields[4])
 			p.Description = cellText(fields[5])
 			p.Installed = cellText(fields[6])
@@ -138,9 +144,9 @@ func (r *Runner) collectVisible(rt *tui.Runtime) {
 		}
 		r.visible = append(r.visible, r.all[index])
 	}
-	title := fmt.Sprintf(" Repos · %d packages ", r.matchCount)
+	title := fmt.Sprintf(" Catalog · %d packages ", r.matchCount)
 	if r.matchCount > catalogPageSize {
-		title = fmt.Sprintf(" Repos · %d–%d / %d · [ ] Pages ", start+1, start+len(r.visible), r.matchCount)
+		title = fmt.Sprintf(" Catalog · %d–%d / %d · [ ] Pages ", start+1, start+len(r.visible), r.matchCount)
 	}
 	_ = rt.Patch("table_panel", map[string]any{"title": title})
 }
@@ -250,9 +256,6 @@ func (r *Runner) renderRows(rt *tui.Runtime) {
 
 func (r *Runner) cycleScope(rt *tui.Runtime) {
 	scopes := []string{"", "repo", "aur", "installed", "available"}
-	if r.inCatalog() {
-		scopes = []string{"", "installed", "available"}
-	}
 	if r.activeMode == "installed" {
 		scopes = []string{"", "explicit", "dependency", "repo", "foreign"}
 	} else if r.activeMode != "search" {

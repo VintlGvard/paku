@@ -1,6 +1,7 @@
 package service
 
 import (
+	"compress/gzip"
 	"context"
 	"os"
 	"os/exec"
@@ -124,6 +125,52 @@ esac`,
 	}
 	if data, err := os.ReadFile(log); err != nil || string(data) != "x\n" {
 		t.Fatalf("expected one yay call, got %q: %v", data, err)
+	}
+}
+
+func TestOfflineCatalogDuringRateLimit(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("XDG_CACHE_HOME", dir)
+	if err := os.Mkdir(filepath.Join(dir, "paku"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(filepath.Join(dir, "paku", "aur-v1.cache"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString("\n"); err != nil {
+		t.Fatal(err)
+	}
+	z := gzip.NewWriter(file)
+	if _, err := z.Write([]byte(`[{"Name":"beta","Version":"3"},{"Name":"alpha-bin","Version":"2","URL":"https://example.org","Description":"Code editor"}]`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/bin/sh
+case "$1" in
+-Q) echo 'alpha-bin 2';;
+-Ss) test "$4" = . || exit 1
+echo 'core/beta 1';;
+esac`
+	if err := os.WriteFile(filepath.Join(dir, "pacman"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager()
+	m.EnableIndex(t.Context())
+	m.aurClient.Pause("")
+	rows, err := m.Search(t.Context(), "")
+	if err != nil || len(rows) != 2 || rows[0].Name != "alpha-bin" || rows[0].Status != pacman.Installed || rows[1].Repo != "core" {
+		t.Fatalf("catalog: %v %v", rows, err)
+	}
+	rows, err = m.Search(t.Context(), "EDITOR")
+	if err != nil || len(rows) != 1 || rows[0].URL != "https://example.org" {
+		t.Fatalf("offline description search: %v %v", rows, err)
 	}
 }
 
