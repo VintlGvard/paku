@@ -13,7 +13,7 @@ import (
 	"github.com/VintlGvard/paku/internal/pacman"
 )
 
-func (r *Runner) onPkgEvent(rt *tui.Runtime, payload any, delay time.Duration) {
+func (r *Runner) inspectSelectedRow(rt *tui.Runtime, delay time.Duration) {
 	index := rt.State(r.tableID()).Selected
 	if index < 0 || index >= len(r.visible) {
 		return

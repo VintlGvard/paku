@@ -137,13 +137,13 @@ func (r *Runner) actions() map[string]tui.ActionHandler {
 			r.onSearchInput(rt, payload, true)
 			return nil
 		},
-		"on_pkg_select": func(rt *tui.Runtime, payload any) error {
-			r.onPkgEvent(rt, payload, 0)
+		"on_pkg_select": func(rt *tui.Runtime, _ any) error {
+			r.inspectSelectedRow(rt, 0)
 			r.openInspector(rt)
 			return nil
 		},
-		"on_pkg_change": func(rt *tui.Runtime, payload any) error {
-			r.onPkgEvent(rt, payload, 350*time.Millisecond)
+		"on_pkg_change": func(rt *tui.Runtime, _ any) error {
+			r.inspectSelectedRow(rt, 350*time.Millisecond)
 			return nil
 		},
 		"toggle_mark": func(rt *tui.Runtime, _ any) error {

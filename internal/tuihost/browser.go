@@ -24,32 +24,25 @@ func rowsToAny(rows []service.PackageRow) []any {
 
 func decodeRows(rows []any) []service.PackageRow {
 	out := make([]service.PackageRow, 0, len(rows))
-	for _, v := range rows {
-		repo, name, ver, status, ok := extractRow(v)
-		if !ok {
+	for _, row := range rows {
+		var fields [11]string
+		var count int
+		switch cells := row.(type) {
+		case []string:
+			count = copy(fields[:], cells)
+		case []any:
+			count = min(len(fields), len(cells))
+			for i := range count {
+				fields[i] = cellText(cells[i])
+			}
+		}
+		if count < 4 || fields[1] == "" {
 			continue
 		}
-		p := service.PackageRow{Name: name, Repo: repo, Ver: ver, Status: pacman.Status(status)}
-		if fields, ok := v.([]string); ok && len(fields) >= 9 {
-			if len(fields) > 10 {
-				p.URL = fields[10]
-			}
-			if len(fields) > 9 {
-				p.Size = fields[9]
-			}
+		p := service.PackageRow{Repo: fields[0], Name: fields[1], Ver: fields[2], Status: pacman.Status(fields[3])}
+		if count >= 9 {
 			p.Stats, p.Description, p.Installed, p.Reason, p.Metadata = fields[4], fields[5], fields[6], fields[7], fields[8]
-		} else if fields, ok := v.([]any); ok && len(fields) >= 9 {
-			if len(fields) > 10 {
-				p.URL = cellText(fields[10])
-			}
-			p.Stats = cellText(fields[4])
-			p.Description = cellText(fields[5])
-			p.Installed = cellText(fields[6])
-			p.Reason = cellText(fields[7])
-			p.Metadata = cellText(fields[8])
-			if len(fields) > 9 {
-				p.Size = cellText(fields[9])
-			}
+			p.Size, p.URL = fields[9], fields[10]
 		}
 		out = append(out, p)
 	}
@@ -69,9 +62,11 @@ func (r *Runner) acceptPackages(rt *tui.Runtime, rows []service.PackageRow, cata
 		r.selectedPkg = r.restore
 		r.restore = ""
 	}
-	for _, p := range r.all {
-		if _, ok := r.marked[p.Name]; ok {
-			r.marked[p.Name] = p.Status
+	if len(r.marked) > 0 {
+		for _, p := range r.all {
+			if _, ok := r.marked[p.Name]; ok {
+				r.marked[p.Name] = p.Status
+			}
 		}
 	}
 	r.renderRows(rt)

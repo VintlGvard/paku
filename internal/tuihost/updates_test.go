@@ -214,7 +214,7 @@ func TestUpdatesFlow(t *testing.T) {
 	if len(rows) != 1 || r.selectedPkg != "bash" {
 		t.Fatalf("expected repository updates despite AUR rate limit, got %v", rows)
 	}
-	if repo, _, _, _, _ := extractRow(rows[0]); repo != "repo" {
+	if repo := cellText(rows[0].([]any)[0]); repo != "repo" {
 		t.Fatalf("pacman update labeled %q", repo)
 	}
 	if !strings.Contains(cellText(rt.Node("table_panel").Props["title"]), "AUR unavailable") {

@@ -89,7 +89,7 @@ func (r *Runner) startSearchTask(rt *tui.Runtime, query string, delay time.Durat
 	demo := r.cfg.TestMode
 	if query == "" {
 		if demo {
-			_ = r.loadTestRows(rt)
+			r.loadTestRows(rt)
 			return
 		}
 		setStatus(rt, "Loading repositories and AUR index…", "LOADING", cCyan)

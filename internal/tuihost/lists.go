@@ -138,14 +138,12 @@ func demoRows() []service.PackageRow {
 		{Repo: "aur", Name: "spotify", Ver: "1.2.48-1", Status: pacman.Available, Stats: "+950 15.3"},
 	}
 }
-func (r *Runner) loadTestRows(rt *tui.Runtime) error {
-	rows := demoRows()
+
+func (r *Runner) loadTestRows(rt *tui.Runtime) {
 	_ = rt.Patch("table_panel", map[string]any{"title": " Packages (Test Simulation Mode) "})
 	setBusy(rt, false)
-	r.acceptRows(rt, rowsToAny(rows))
+	r.acceptPackages(rt, demoRows(), false)
 	setStatus(rt, "Demo · no system changes", "TEST", cYellow)
-
-	return nil
 }
 
 func (r *Runner) focusLoadedList(rt *tui.Runtime) {

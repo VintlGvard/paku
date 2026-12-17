@@ -223,27 +223,6 @@ func (r *Runner) toggleHelp(rt *tui.Runtime) {
 	}
 }
 
-func extractRow(val any) (repo, name, ver, status string, ok bool) {
-	switch row := val.(type) {
-	case []any:
-		if len(row) < 4 {
-			return "", "", "", "", false
-		}
-		repo = cellText(row[0])
-		name = cellText(row[1])
-		ver = cellText(row[2])
-		status = cellText(row[3])
-		return repo, name, ver, status, name != ""
-	case []string:
-		if len(row) < 4 {
-			return "", "", "", "", false
-		}
-		return row[0], row[1], row[2], row[3], row[1] != ""
-	default:
-		return "", "", "", "", false
-	}
-}
-
 func cellText(v any) string {
 	switch x := v.(type) {
 	case string:

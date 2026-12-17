@@ -61,17 +61,10 @@ func (m *Manager) AURRateLimit() error {
 }
 
 func (m *Manager) getInstalledMap(ctx context.Context) map[string]string {
-	if val, ok := m.cache.Get("installed:map"); ok {
-		if mp, ok := val.(map[string]string); ok {
-			return mp
-		}
-	}
 	m.instMu.Lock()
 	defer m.instMu.Unlock()
 	if val, ok := m.cache.Get("installed:map"); ok {
-		if mp, ok := val.(map[string]string); ok {
-			return mp
-		}
+		return val.(map[string]string)
 	}
 	mp, err := pacman.InstalledPackages(ctx)
 	if err == nil && mp != nil {
@@ -85,21 +78,22 @@ func (m *Manager) status(ctx context.Context, name, ver string, fallback pacman.
 	if inst == nil && fallback == pacman.Available {
 		return pacman.Unknown
 	}
-	if instVer, ok := inst[name]; ok {
-		if ver != "" && instVer != "" && ver != instVer {
-			key := "cmp:" + instVer + " " + ver
-			if cached, ok := m.cache.Get(key); ok {
-				return cached.(pacman.Status)
-			}
-			result := pacman.Compare(ctx, instVer, ver)
-			if result != pacman.Different {
-				m.cache.Set(key, result)
-			}
-			return result
-		}
+	instVer, ok := inst[name]
+	if !ok {
+		return fallback
+	}
+	if ver == "" || instVer == "" || ver == instVer {
 		return pacman.Installed
 	}
-	return fallback
+	key := "cmp:" + instVer + " " + ver
+	if cached, ok := m.cache.Get(key); ok {
+		return cached.(pacman.Status)
+	}
+	result := pacman.Compare(ctx, instVer, ver)
+	if result != pacman.Different {
+		m.cache.Set(key, result)
+	}
+	return result
 }
 
 func (m *Manager) CachedCatalog() []PackageRow {
@@ -115,6 +109,23 @@ type catalogResult struct {
 
 func (m *Manager) Search(ctx context.Context, query string, onRepoFound ...func([]PackageRow)) ([]PackageRow, error) {
 	return m.SearchWithDelay(ctx, query, 0, onRepoFound...)
+}
+
+func (m *Manager) searchAUR(ctx context.Context, query string, rpcDelay time.Duration) ([]aur.Package, error) {
+	if m.index != nil {
+		rows, err := m.index.Search(ctx, query)
+		if rows != nil || err == nil || query == "" || ctx.Err() != nil {
+			return rows, err
+		}
+	}
+	if rpcDelay > 0 && m.aurClient.RateLimit() == nil {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(rpcDelay):
+		}
+	}
+	return m.aurClient.Search(ctx, query)
 }
 
 func (m *Manager) SearchWithDelay(ctx context.Context, query string, aurDelay time.Duration, onRepoFound ...func([]PackageRow)) ([]PackageRow, error) {
@@ -137,24 +148,11 @@ func (m *Manager) SearchWithDelay(ctx context.Context, query string, aurDelay ti
 	var aurPkgs []aur.Package
 	var aurErr error
 	aurDone := make(chan struct{})
-	searchAUR := aur.CanSearch(query) || query == "" && m.index != nil
-	if searchAUR {
+	includeAUR := aur.CanSearch(query) || query == "" && m.index != nil
+	if includeAUR {
 		go func() {
 			defer close(aurDone)
-			if m.index != nil {
-				aurPkgs, aurErr = m.index.Search(ctx, query)
-				if aurPkgs != nil || aurErr == nil || query == "" {
-					return
-				}
-			}
-			if aurDelay > 0 && m.aurClient.RateLimit() == nil {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(aurDelay):
-				}
-			}
-			aurPkgs, aurErr = m.aurClient.Search(ctx, query)
+			aurPkgs, aurErr = m.searchAUR(ctx, query, aurDelay)
 		}()
 	} else {
 		close(aurDone)
@@ -201,7 +199,7 @@ func (m *Manager) SearchWithDelay(ctx context.Context, query string, aurDelay ti
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if repoErr != nil && !searchAUR {
+	if repoErr != nil && !includeAUR {
 		return nil, repoErr
 	}
 	if repoErr != nil && aurErr != nil && len(aurPkgs) == 0 {
