@@ -114,11 +114,17 @@ func (t *execProgressTracker) processChunk(chunk string) progressUpdate {
 					t.totalDownloadMB = mb
 					t.downloadActive = true
 				}
-				continue
 			}
+			continue
 		}
 
 		switch {
+		case strings.Contains(line, "[Y/n]") || strings.Contains(line, "[y/N]"):
+			t.downloadActive = false
+			out.hasStatus = true
+			out.statusText = "Waiting for confirmation…"
+			out.statusFG = cYellow
+			continue
 		case strings.Contains(line, "-> Downloading") || strings.Contains(line, ":: Retrieving packages"):
 			t.downloadActive = true
 			t.progress = 0

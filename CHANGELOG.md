@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 1.3.0 development
 
+- Keep confirmation prompts visible after long transaction logs and exclude package size summaries from download progress.
 - Browse a paginated catalog of repository and AUR packages. Filter all pages or search within Updates, Installed and Orphans.
 - Cache the AUR metadata archive for offline searches and previews. Keep the last valid archive on refresh failure and respect rate limits across RPC and read-only yay queries.
 - Restore each tab's selection, scroll and filters. Use one pane on narrow terminals.

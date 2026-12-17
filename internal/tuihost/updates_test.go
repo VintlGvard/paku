@@ -240,6 +240,37 @@ func TestFilterInputDuringExec(t *testing.T) {
 	}
 }
 
+func TestLongTransactionShowsPrompt(t *testing.T) {
+	r := NewRunner(Config{TestMode: true})
+	rt := newTestRuntime(t, r)
+	defer rt.Close()
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	screen.SetSize(120, 30)
+	if err := rt.Patch("output_modal", map[string]any{"hidden": false}); err != nil {
+		t.Fatal(err)
+	}
+	rt.Layout(120, 30)
+	rt.Draw(screen, "")
+	r.onExecStart(rt, map[string]any{"cmd": "yay -Syu"})
+	for _, chunk := range []string{strings.Repeat("package 1 -> 2\n", 70), "Total Download Size: 10.00 MiB\nTotal Installed Size: 2.90 MiB\n", ":: Proceed with installation? [Y/n] "} {
+		if err := rt.Action("on_exec_chunk", map[string]any{"chunk": chunk}); err != nil {
+			t.Fatal(err)
+		}
+		rt.Layout(120, 30)
+		rt.Draw(screen, "")
+	}
+	if rt.State("exec_output_viewport").Scroll == 0 || !rt.IsAtBottom("exec_output_viewport") {
+		t.Error("confirmation prompt below visible transaction log")
+	}
+	if !isNodeHidden(rt, "exec_progress") || r.tracker.progress != 0 {
+		t.Error("package size summary shown as download progress")
+	}
+}
+
 func TestProgressTrackerAndParsers(t *testing.T) {
 	var tr execProgressTracker
 	tr.reset()

@@ -75,6 +75,7 @@ func (r *Runner) onExecChunk(rt *tui.Runtime, payload any) {
 	if upd.hasStatus && time.Now().After(r.stopUntil) && r.interrupted.IsZero() {
 		_ = rt.Patch("exec_status_text", map[string]any{"text": upd.statusText, "fg": upd.statusFG})
 	}
+	_ = rt.ScrollToBottom("exec_output_viewport")
 }
 
 func (r *Runner) onExecProgress(rt *tui.Runtime, payload any) {
