@@ -17,7 +17,7 @@ paku --owns /usr/bin/bash     # look up the owner and search for it
 paku --updates                # also --installed and --orphans
 ```
 
-Add `~/.local/bin` to PATH if needed. The [published binaries](https://github.com/VintlGvard/paku/releases) may predate changes on this branch.
+Add `~/.local/bin` to PATH if needed. For Linux x86-64, download `paku-linux-amd64` and `SHA256SUMS` from [GitHub Releases](https://github.com/VintlGvard/paku/releases/latest). Run `sha256sum -c SHA256SUMS` in the download directory before installing with `install -Dm755 paku-linux-amd64 ~/.local/bin/paku`.
 
 ## CLI
 

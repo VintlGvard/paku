@@ -7,24 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### 1.3.0 development
+## [1.3.0] - 2026-12-17
 
-- Keep confirmation prompts visible after long transaction logs and exclude package size summaries from download progress.
+### Added
 - Browse a paginated catalog of repository and AUR packages. Filter all pages or search within Updates, Installed and Orphans.
 - Cache the AUR metadata archive for offline searches and previews. Keep the last valid archive on refresh failure and respect rate limits across RPC and read-only yay queries.
-- Restore each tab's selection, scroll and filters. Use one pane on narrow terminals.
 - Browse dependencies, toggle raw package metadata and search inside PKGBUILDs.
 - Show installed sizes and estimate the size of visible orphans. Offer a fresh check via checkupdates.
+- Inspect local files and keep selected dependencies as explicitly installed.
+- Add direct tab entry points, multi-word queries, file ownership lookup and application-specific help and version flags.
+
+### Changed
+- Restore each tab's selection, scroll and filters. Use one pane on narrow terminals.
 - Display measured progress when available and require explicit confirmation to force a stop after an interrupt.
 - Use typed package statuses and exercise read-only pacman and yay operations in Arch CI.
-
 - Rank package names, show descriptions and AUR metadata immediately, and identify partial search results.
 - Filter lists locally, refresh cached data, recall queries and copy package information.
 - Include dependencies and foreign packages in Installed. Show version direction with vercmp and split update versions into separate columns.
-- Inspect local files and keep selected dependencies as explicitly installed.
 - Review marked targets and skipped packages. F3 now removes only targets, Ctrl+X includes unused dependencies.
 - Keep package manager prompts interactive. Closing a running console is blocked. Interrupts require confirmation and completed output stays visible.
-- Add direct tab entry points, multi-word queries, file ownership lookup and application-specific help and version flags.
+
+### Fixed
+- Keep confirmation prompts visible after long transaction logs and exclude package size summaries from download progress.
+- Preserve the selected AUR package while repository results arrive.
 
 ## [1.2.0] - 2026-12-15
 
